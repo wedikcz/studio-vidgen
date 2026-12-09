@@ -1,0 +1,6 @@
+{
+  "name": "AI Content & Media Studio",
+  "description": "Responsive AI generator web app with age verification, media tabs, prompts gallery, tag filtering, and generator studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
