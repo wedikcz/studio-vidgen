@@ -31,7 +31,7 @@ const INITIAL_SEED_HISTORY: GenerationHistoryEntry[] = [
   {
     id: 'hist-seed-1',
     userId: 'user-demo',
-    userEmail: 'creator@pornworks.ai',
+    userEmail: 'creator@aethercut.studio',
     itemId: 13,
     mediaType: 'video',
     prompt:
@@ -44,12 +44,12 @@ const INITIAL_SEED_HISTORY: GenerationHistoryEntry[] = [
     seed: 39102948,
     status: 'completed',
     timestamp: '2026-12-05T08:42:15.000Z',
-    outputUrl: 'https://cdn.pornworks.ai/renders/user-demo/veo3-39102948.webm',
+    outputUrl: 'https://cdn.aethercut.studio/renders/user-demo/veo3-39102948.webm',
   },
   {
     id: 'hist-seed-2',
     userId: 'user-demo',
-    userEmail: 'creator@pornworks.ai',
+    userEmail: 'creator@aethercut.studio',
     itemId: 4,
     mediaType: 'image',
     prompt:
@@ -61,12 +61,12 @@ const INITIAL_SEED_HISTORY: GenerationHistoryEntry[] = [
     seed: 58291047,
     status: 'completed',
     timestamp: '2026-12-05T07:18:40.000Z',
-    outputUrl: 'https://cdn.pornworks.ai/renders/user-demo/sdxl-58291047.png',
+    outputUrl: 'https://cdn.aethercut.studio/renders/user-demo/sdxl-58291047.png',
   },
   {
     id: 'hist-seed-3',
     userId: 'admin-1',
-    userEmail: 'admin@pornworks.ai',
+    userEmail: 'admin@aethercut.studio',
     itemId: 1,
     mediaType: 'image',
     prompt: 'cinematic portrait, milf, luxury silk lingerie, soft studio rim lighting, 8k raw photo',
@@ -77,7 +77,7 @@ const INITIAL_SEED_HISTORY: GenerationHistoryEntry[] = [
     seed: 84920412,
     status: 'completed',
     timestamp: '2026-12-05T06:55:10.000Z',
-    outputUrl: 'https://cdn.pornworks.ai/renders/admin-1/sdxl-84920412.png',
+    outputUrl: 'https://cdn.aethercut.studio/renders/admin-1/sdxl-84920412.png',
   },
 ];
 

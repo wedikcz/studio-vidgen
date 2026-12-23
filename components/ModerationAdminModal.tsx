@@ -203,7 +203,7 @@ export default function ModerationAdminModal({ isOpen, onClose }: ModerationAdmi
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#262636]">
                     <div className="text-xs text-[#9a9ab0]">
-                      Creator: <span className="text-white font-medium">{item.userEmail || 'creator@pornworks.ai'}</span>
+                      Creator: <span className="text-white font-medium">{item.userEmail || 'creator@aethercut.studio'}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button

@@ -3,6 +3,7 @@
 import React from 'react';
 import { Sparkles, ArrowRight, ShieldCheck, Zap, Layers, Video } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useTranslations } from '@/lib/i18n';
 
 interface HeroProps {
   onGenerateClick: () => void;
@@ -10,6 +11,7 @@ interface HeroProps {
 }
 
 export default function Hero({ onGenerateClick, onBrowseClick }: HeroProps) {
+  const t = useTranslations();
   return (
     <section className="relative overflow-hidden pt-12 pb-14 md:pt-20 md:pb-20 text-center">
       {/* Background ambient lighting */}
@@ -25,7 +27,7 @@ export default function Hero({ onGenerateClick, onBrowseClick }: HeroProps) {
           className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#171724] border border-[#262636] text-xs font-semibold text-[#f2f2f7] mb-6 shadow-sm"
         >
           <Sparkles className="w-3.5 h-3.5 text-[#e23be2]" />
-          <span className="text-[#9a9ab0]">Latest Model:</span>
+          <span className="text-[#9a9ab0]">{t.hero.latestModel}</span>
           <span className="text-[#e23be2] font-bold">SDXL Ultra Photoreal v3.2 & Veo 3</span>
         </motion.div>
 
@@ -51,7 +53,7 @@ export default function Hero({ onGenerateClick, onBrowseClick }: HeroProps) {
           transition={{ duration: 0.5, delay: 0.2 }}
           className="text-base sm:text-lg text-[#9a9ab0] max-w-2xl mx-auto leading-relaxed mb-8"
         >
-          Our free artificial intelligence tool generates images and videos of adults over 18 from your text description within seconds. No signup required.
+          {t.hero.subtitle}
         </motion.p>
 
         {/* CTA Buttons */}
@@ -67,7 +69,7 @@ export default function Hero({ onGenerateClick, onBrowseClick }: HeroProps) {
             className="px-7 py-3.5 rounded-xl font-bold text-white text-base bg-gradient-to-r from-[#e23be2] to-[#7b5cff] hover:brightness-110 active:scale-95 transition-all shadow-[0_4px_25px_rgba(226,59,226,0.4)] flex items-center gap-2 cursor-pointer group"
           >
             <Sparkles className="w-4 h-4 text-white group-hover:rotate-12 transition-transform" />
-            <span>Generate for free</span>
+            <span>{t.hero.generateFree}</span>
             <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
           </button>
 
@@ -76,7 +78,7 @@ export default function Hero({ onGenerateClick, onBrowseClick }: HeroProps) {
             onClick={onBrowseClick}
             className="px-6 py-3.5 rounded-xl font-bold text-white text-base bg-[#171724] border border-[#262636] hover:bg-[#1e1e2f] hover:border-[#7b5cff]/50 active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
           >
-            <span>Browse gallery</span>
+            <span>{t.hero.browseGallery}</span>
           </button>
         </motion.div>
 
@@ -90,32 +92,32 @@ export default function Hero({ onGenerateClick, onBrowseClick }: HeroProps) {
           <div className="flex items-center gap-2.5 p-3 rounded-xl bg-[#13131c]/80 border border-[#262636]">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
             <div className="flex flex-col">
-              <span className="text-xs font-bold text-white">18+ Only Content</span>
-              <span className="text-[11px] text-[#9a9ab0]">Age-gated &amp; secure</span>
+              <span className="text-xs font-bold text-white">{t.hero.capAgeGated}</span>
+              <span className="text-[11px] text-[#9a9ab0]">{t.hero.capAgeGatedDesc}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 p-3 rounded-xl bg-[#13131c]/80 border border-[#262636]">
             <Zap className="w-4 h-4 text-[#e23be2] shrink-0" />
             <div className="flex flex-col">
-              <span className="text-xs font-bold text-white">No Signup Needed</span>
-              <span className="text-[11px] text-[#9a9ab0]">Instant generation</span>
+              <span className="text-xs font-bold text-white">{t.hero.capNoSignup}</span>
+              <span className="text-[11px] text-[#9a9ab0]">{t.hero.capNoSignupDesc}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 p-3 rounded-xl bg-[#13131c]/80 border border-[#262636]">
             <Video className="w-4 h-4 text-[#7b5cff] shrink-0" />
             <div className="flex flex-col">
-              <span className="text-xs font-bold text-white">Image + Video + Flick</span>
-              <span className="text-[11px] text-[#9a9ab0]">Full media formats</span>
+              <span className="text-xs font-bold text-white">{t.hero.capFormats}</span>
+              <span className="text-[11px] text-[#9a9ab0]">{t.hero.capFormatsDesc}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 p-3 rounded-xl bg-[#13131c]/80 border border-[#262636]">
             <Layers className="w-4 h-4 text-sky-400 shrink-0" />
             <div className="flex flex-col">
-              <span className="text-xs font-bold text-white">Checkpoints &amp; LoRA</span>
-              <span className="text-[11px] text-[#9a9ab0]">SDXL &amp; Illustrious</span>
+              <span className="text-xs font-bold text-white">{t.hero.capCheckpoints}</span>
+              <span className="text-[11px] text-[#9a9ab0]">{t.hero.capCheckpointsDesc}</span>
             </div>
           </div>
         </motion.div>

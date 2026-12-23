@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  cleanDiffusionPrompt,
+  fetchPollinationsImageWithFallback,
+  selectModelFallbackChain,
+} from '@/lib/pollinations';
+import { generateImageViaComfyUi, getBiFrostSnapshot } from '@/lib/providerAdapter';
 
 function getDimensionsForAspect(aspectRatio: string): { width: number; height: number } {
   switch (aspectRatio) {
@@ -28,6 +34,7 @@ export async function POST(req: NextRequest) {
       seed = 48291042,
       checkpoint = 'SDXL Ultra Photoreal v3.2',
       mode = 'image',
+      modelId,
     } = body as {
       prompt?: string;
       negativePrompt?: string;
@@ -35,81 +42,101 @@ export async function POST(req: NextRequest) {
       seed?: number;
       checkpoint?: string;
       mode?: string;
+      modelId?: string;
     };
 
     if (!prompt.trim()) {
-      return NextResponse.json({ error: 'Prompt is required for image generation.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Prompt is required for image generation.' },
+        { status: 400 }
+      );
     }
 
     const { width, height } = getDimensionsForAspect(aspectRatio);
     const stylePrefix =
       mode === 'flick'
-        ? 'stylized anime illustration, cel shaded glamour, vibrant studio rim lighting'
-        : `${checkpoint}, ultra detailed cinematic photography, 8k raw`;
+        ? 'stylized anime illustration, cel shaded glamour, vibrant studio rim lighting, sharp lineart'
+        : `${checkpoint}, ultra detailed cinematic photography, natural skin texture, crisp depth of field, 8k raw`;
 
-    const fullPrompt = `${stylePrefix}, ${prompt.trim()}${
-      negativePrompt.trim() ? `, avoid: ${negativePrompt.trim()}` : ''
-    }`;
+    const cleanedPrompt = cleanDiffusionPrompt(prompt, 320);
+    const cleanedNegative = cleanDiffusionPrompt(negativePrompt, 140);
+    const fullPrompt = cleanDiffusionPrompt(
+      `${stylePrefix}, ${cleanedPrompt}${cleanedNegative ? `, negative: avoid ${cleanedNegative}` : ''}`,
+      500
+    );
 
-    const model = mode === 'flick' ? 'flux-anime' : 'flux';
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${width}&height=${height}&seed=${Math.abs(
-      Number(seed) || 42
-    )}&nologo=true&model=${encodeURIComponent(model)}`;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 16000);
-
-    try {
-      const imgRes = await fetch(url, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: {
-          Accept: 'image/*',
-        },
+    const defaultChain = selectModelFallbackChain({ mode, checkpoint, modelId });
+    const preferredProvider =
+      modelId === 'sdxl-turbo'
+        ? 'turbo'
+        : modelId === 'flux-anime'
+        ? 'flux-anime'
+        : modelId === 'flux-realism'
+        ? 'flux-realism'
+        : modelId === 'flux'
+        ? 'flux'
+        : null;
+    const modelChain = preferredProvider
+      ? Array.from(new Set([preferredProvider, ...defaultChain]))
+      : defaultChain;
+    const snap = getBiFrostSnapshot();
+    if (snap.config.comfyUiBaseUrl) {
+      const comfy = await generateImageViaComfyUi({
+        prompt: fullPrompt,
+        negativePrompt: cleanedNegative,
+        width,
+        height,
+        seed: Math.abs(Number(seed) || 42),
       });
-
-      if (!imgRes.ok) {
+      if (comfy.ok) {
         return NextResponse.json({
-          simulated: true,
-          provider: 'Client Canvas Synthesizer (Fallback)',
-          warning: `Upstream diffusion returned HTTP ${imgRes.status}`,
+          simulated: false,
+          imageUrl: comfy.imageUrl,
+          provider: comfy.provider,
+          modelUsed: 'comfyui-workflow',
+          attempts: 1,
+          fallbackUsed: false,
+          width,
+          height,
         });
       }
+    }
 
-      const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-      if (!contentType.startsWith('image/')) {
-        return NextResponse.json({
-          simulated: true,
-          provider: 'Client Canvas Synthesizer (Fallback)',
-          warning: 'Upstream response was not an image stream.',
-        });
-      }
+    const result = await fetchPollinationsImageWithFallback({
+      prompt: fullPrompt,
+      width,
+      height,
+      seed: Math.abs(Number(seed) || 42),
+      models: modelChain,
+      timeoutMs: 12000,
+      enhance: true,
+    });
 
-      const buffer = Buffer.from(await imgRes.arrayBuffer());
-      if (buffer.byteLength < 1024) {
-        return NextResponse.json({
-          simulated: true,
-          provider: 'Client Canvas Synthesizer (Fallback)',
-          warning: 'Upstream image payload was empty.',
-        });
-      }
-
-      const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
-
+    if (result.imageUrl) {
       return NextResponse.json({
         simulated: false,
-        imageUrl: dataUrl,
-        provider: `Pollinations ${model.toUpperCase()} Diffusion`,
+        imageUrl: result.imageUrl,
+        provider: result.provider,
+        modelUsed: result.modelUsed,
+        attempts: result.attempts,
+        fallbackUsed: result.fallbackUsed,
         width,
         height,
       });
-    } finally {
-      clearTimeout(timer);
     }
+
+    return NextResponse.json({
+      simulated: true,
+      provider: 'Client Canvas Synthesizer (Fallback)',
+      attempts: result.attempts,
+      fallbackUsed: true,
+      warning: 'lastError' in result ? result.lastError : 'Upstream image generation failed.',
+    });
   } catch (error: unknown) {
     return NextResponse.json({
       simulated: true,
       provider: 'Client Canvas Synthesizer (Fallback)',
+      fallbackUsed: true,
       warning: error instanceof Error ? error.message : 'Image generation fallback triggered.',
     });
   }

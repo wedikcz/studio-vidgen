@@ -59,7 +59,7 @@ export default function AuthModal({ isOpen, onClose, defaultTab = 'login' }: Aut
       } else if (tab === 'signup') {
         const res = await signup(name, email, password);
         if (res.success) {
-          setSuccessMsg('Account created successfully! Welcome to PornWorks AI.');
+          setSuccessMsg('Account created and JWT session issued. Welcome to the studio.');
           setTimeout(() => {
             onClose();
             setIsLoading(false);
@@ -95,22 +95,6 @@ export default function AuthModal({ isOpen, onClose, defaultTab = 'login' }: Aut
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const fillDemoAdmin = () => {
-    setEmail('admin@pornworks.ai');
-    setPassword('admin123');
-    setTab('login');
-    setErrorMsg('');
-    setSuccessMsg('');
-  };
-
-  const fillDemoUser = () => {
-    setEmail('creator@pornworks.ai');
-    setPassword('password123');
-    setTab('login');
-    setErrorMsg('');
-    setSuccessMsg('');
   };
 
   return (
@@ -177,32 +161,13 @@ export default function AuthModal({ isOpen, onClose, defaultTab = 'login' }: Aut
             </div>
           )}
 
-          {/* Quick Demo Fill Buttons */}
-          {tab === 'login' && (
-            <div className="mb-4 p-3 rounded-xl bg-[#171724]/70 border border-[#262636] flex flex-col gap-2">
-              <div className="text-[11px] font-bold text-[#9a9ab0] uppercase tracking-wider">
-                Quick Demo Login:
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={fillDemoAdmin}
-                  className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#202030] hover:bg-[#262638] text-xs font-semibold text-[#e23be2] border border-[#e23be2]/30 transition-all cursor-pointer flex items-center justify-center gap-1"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Admin Demo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={fillDemoUser}
-                  className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#202030] hover:bg-[#262638] text-xs font-semibold text-[#7b5cff] border border-[#7b5cff]/30 transition-all cursor-pointer flex items-center justify-center gap-1"
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Creator Demo</span>
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Unified V10 JWT session note */}
+          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-[#171724]/70 border border-[#262636] text-[11px] text-[#9a9ab0] flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              Unified V10 JWT session: first registered account receives admin role. Tokens stay strictly in HttpOnly cookies.
+            </span>
+          </div>
 
           {errorMsg && (
             <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start gap-2">
@@ -331,10 +296,10 @@ export default function AuthModal({ isOpen, onClose, defaultTab = 'login' }: Aut
                   <input
                     type="password"
                     required
-                    minLength={tab === 'signup' ? 6 : undefined}
+                    minLength={tab === 'signup' ? 8 : undefined}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
+                    placeholder={tab === 'signup' ? 'Min 8 characters' : '••••••••••••'}
                     suppressHydrationWarning
                     className="w-full bg-[#171724] border border-[#262636] rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-[#5a5a70] focus:outline-none focus:border-[#e23be2]"
                   />

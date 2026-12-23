@@ -4,6 +4,7 @@ import React from 'react';
 import { Search, SlidersHorizontal, Image as ImageIcon, Video, Film, X } from 'lucide-react';
 import { MediaType, SortOption } from '@/lib/types';
 import { TAG_OPTIONS } from '@/lib/data';
+import { useTranslations } from '@/lib/i18n';
 
 interface ToolbarAndChipsProps {
   activeMode: MediaType;
@@ -28,10 +29,11 @@ export default function ToolbarAndChips({
   onSelectTag,
   totalResults,
 }: ToolbarAndChipsProps) {
+  const t = useTranslations();
   const modes: { id: MediaType; label: string; icon: typeof ImageIcon }[] = [
-    { id: 'image', label: 'Image', icon: ImageIcon },
-    { id: 'video', label: 'Video', icon: Video },
-    { id: 'flick', label: 'Flick', icon: Film },
+    { id: 'image', label: t.toolbar.image, icon: ImageIcon },
+    { id: 'video', label: t.toolbar.video, icon: Video },
+    { id: 'flick', label: t.toolbar.flick, icon: Film },
   ];
 
   return (
@@ -75,7 +77,7 @@ export default function ToolbarAndChips({
               autoCorrect="off"
               spellCheck="false"
               suppressHydrationWarning
-              placeholder="Search prompts… e.g. milf, anal, cartoon"
+              placeholder={t.toolbar.searchPlaceholder}
               className="w-full pl-9 pr-8 py-2.5 rounded-xl bg-[#171724] border border-[#262636] text-white text-sm placeholder-[#9a9ab0]/70 focus:outline-none focus:border-[#e23be2] transition-colors"
             />
             {searchQuery && (
@@ -99,9 +101,9 @@ export default function ToolbarAndChips({
               suppressHydrationWarning
               className="appearance-none pl-3.5 pr-8 py-2.5 rounded-xl bg-[#171724] border border-[#262636] text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-[#e23be2] cursor-pointer"
             >
-              <option value="likes">Most liked</option>
-              <option value="recent">Recent</option>
-              <option value="popular">Popular</option>
+              <option value="likes">{t.toolbar.sortLikes}</option>
+              <option value="recent">{t.toolbar.sortRecent}</option>
+              <option value="popular">{t.toolbar.sortPopular}</option>
             </select>
             <SlidersHorizontal className="w-3.5 h-3.5 text-[#9a9ab0] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
@@ -132,7 +134,7 @@ export default function ToolbarAndChips({
 
         {/* Counter Info */}
         <div className="text-[11px] text-[#9a9ab0] shrink-0 hidden sm:block">
-          Showing <span className="text-white font-bold">{totalResults}</span> creations
+          {t.toolbar.showing} <span className="text-white font-bold">{totalResults}</span> {t.toolbar.creations}
         </div>
       </div>
     </div>

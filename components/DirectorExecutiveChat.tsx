@@ -11,6 +11,8 @@ import {
   ArrowRight,
   SlidersHorizontal,
   Wand2,
+  Square,
+  Radio,
 } from 'lucide-react';
 import {
   DirectorApiProvider,
@@ -21,6 +23,8 @@ import {
 import { useDirectorChatStorage } from '@/lib/directorStorage';
 import { checkContentModeration, getStoredModerationQueue, saveStoredModerationQueue } from '@/lib/moderation';
 import { useAuth } from '@/lib/auth';
+import { useTranslations } from '@/lib/i18n';
+import { findOpenWeightModel, useOpenWeightPreferences } from '@/lib/openWeightModels';
 
 interface DirectorExecutiveChatProps {
   project: DirectorScriptProject;
@@ -52,17 +56,23 @@ export default function DirectorExecutiveChat({
   onProjectUpdate,
   onResetProject,
 }: DirectorExecutiveChatProps) {
-  const { messages, saveMessages: setMessages, resetMessages } = useDirectorChatStorage();
+  const { messages, saveMessages: setMessages, resetMessages } = useDirectorChatStorage(project.id);
+  const t = useTranslations();
+  const { prefs } = useOpenWeightPreferences();
+  const activeTextModel = findOpenWeightModel(prefs.textModelId, 'text');
   const [input, setInput] = useState('');
-  const [provider, setProvider] = useState<DirectorApiProvider>('opensource');
+  const [provider] = useState<DirectorApiProvider>('opensource');
   const [isSending, setIsSending] = useState(false);
   const [isEnhancingInput, setIsEnhancingInput] = useState(false);
   const [enhancedTagline, setEnhancedTagline] = useState<string | null>(null);
   const [activeStepIdx, setActiveStepIdx] = useState(0);
+  const [streamStageText, setStreamStageText] = useState<string>('');
+  const [streamPreviewText, setStreamPreviewText] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const { currentUser } = useAuth();
 
   useEffect(() => {
@@ -90,7 +100,7 @@ export default function DirectorExecutiveChat({
           id: createChatId('mod'),
           prompt: trimmed,
           userId: currentUser?.id || 'guest-user',
-          userEmail: currentUser?.email || 'guest@pornworks.ai',
+          userEmail: currentUser?.email || 'guest@aethercut.studio',
           riskScore: modCheck.riskScore,
           reason: modCheck.reason,
           status: modCheck.status,
@@ -104,6 +114,8 @@ export default function DirectorExecutiveChat({
 
     setErrorMsg(null);
     setLastFailedPrompt(null);
+    setStreamStageText('');
+    setStreamPreviewText('');
 
     const userMsg: DirectorChatMessage = {
       id: createChatId('msg-user'),
@@ -118,62 +130,167 @@ export default function DirectorExecutiveChat({
     setActiveStepIdx(0);
     setIsSending(true);
 
+    const abortController = new AbortController();
+    streamAbortRef.current = abortController;
+
     try {
-      const res = await fetch('/api/director/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider,
-          currentProject: project,
-          messages: nextMessages
-            .filter((m) => m.id !== 'msg-welcome')
-            .map((m) => ({ role: m.role, content: m.content })),
-        }),
-      });
+      const apiMessages = nextMessages
+        .filter((m) => m.id !== 'msg-welcome')
+        .map((m) => ({ role: m.role, content: m.content }));
 
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        throw new Error(data.error || `Director API error (${res.status})`);
+      if (prefs.fullDuplexSse) {
+        const res = await fetch('/api/director/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: abortController.signal,
+          body: JSON.stringify({
+            currentProject: project,
+            messages: apiMessages,
+            textModelId: prefs.textModelId,
+            preferredVideoModelId: prefs.videoModelId,
+          }),
+        });
+
+        if (!res.ok || !res.body) {
+          throw new Error(`Full-Duplex SSE error (${res.status})`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let collectedPreview = '';
+        let finalPayload: {
+          reply: string;
+          project: DirectorScriptProject;
+          providerUsed: string;
+        } | null = null;
+        const streamedScenes: DirectorScriptProject['scenes'] = [];
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split('\n\n');
+          buffer = blocks.pop() || '';
+
+          for (const block of blocks) {
+            const eventLine = block.split('\n').find((l) => l.startsWith('event:'));
+            const dataLine = block.split('\n').find((l) => l.startsWith('data:'));
+            if (!eventLine || !dataLine) continue;
+            const eventName = eventLine.slice(6).trim();
+            try {
+              const payload = JSON.parse(dataLine.slice(5).trim());
+              if (eventName === 'stage' && payload.label) {
+                setStreamStageText(payload.label);
+                setActiveStepIdx((idx) => Math.min(idx + 1, 3));
+              } else if (eventName === 'token' && payload.delta) {
+                collectedPreview += payload.delta;
+                setStreamPreviewText(collectedPreview.slice(-280));
+              } else if (eventName === 'scene' && payload.scene) {
+                streamedScenes.push(payload.scene);
+                onProjectUpdate({
+                  ...project,
+                  ...(payload.projectMeta || {}),
+                  scenes: [...streamedScenes],
+                  updatedAt: new Date().toISOString(),
+                });
+              } else if (eventName === 'done') {
+                finalPayload = payload;
+              }
+            } catch {
+              // skip malformed SSE event
+            }
+          }
+        }
+
+        if (finalPayload) {
+          const generatedProject: DirectorScriptProject = {
+            ...finalPayload.project,
+            colorGrade: project.colorGrade,
+          };
+          const steps: DirectorExecutionStep[] = [
+            { label: `Zero-Key LLM: ${activeTextModel.name}`, status: 'done' },
+            { label: `Streamed ${generatedProject.scenes.length} scenes live via SSE`, status: 'done' },
+            { label: `Model route: ${generatedProject.selectedModelId.toUpperCase()}`, status: 'done' },
+            { label: 'Synced live script & timeline workspace', status: 'done' },
+          ];
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: createChatId('msg-ast'),
+              role: 'assistant',
+              content: finalPayload.reply,
+              timestamp: currentIsoTimestamp(),
+              executionSteps: steps,
+              projectSnapshot: generatedProject,
+              providerUsed: finalPayload.providerUsed,
+            },
+          ]);
+          onProjectUpdate(generatedProject);
+          setEnhancedTagline(null);
+        }
+      } else {
+        const res = await fetch('/api/director/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: abortController.signal,
+          body: JSON.stringify({
+            provider,
+            currentProject: project,
+            textModelId: prefs.textModelId,
+            messages: apiMessages,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `Director API error (${res.status})`);
+        }
+
+        const generatedProject: DirectorScriptProject = {
+          ...data.project,
+          colorGrade: project.colorGrade,
+        };
+        const steps: DirectorExecutionStep[] = [
+          { label: `Zero-Key LLM: ${activeTextModel.name}`, status: 'done' },
+          { label: `Structured ${generatedProject.scenes.length} storyboard scenes`, status: 'done' },
+          { label: `Assigned ${generatedProject.selectedModelId.toUpperCase()} & camera cues`, status: 'done' },
+          { label: 'Synced live script & timeline workspace', status: 'done' },
+        ];
+
+        setEnhancedTagline(null);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createChatId('msg-ast'),
+            role: 'assistant',
+            content: data.reply,
+            timestamp: currentIsoTimestamp(),
+            executionSteps: steps,
+            projectSnapshot: generatedProject,
+            providerUsed: data.providerUsed,
+          },
+        ]);
+        onProjectUpdate(generatedProject);
       }
-
-      const generatedProject: DirectorScriptProject = {
-        ...data.project,
-        colorGrade: project.colorGrade,
-      };
-      const steps: DirectorExecutionStep[] = [
-        { label: 'Analyzed creative brief & tone', status: 'done' },
-        {
-          label: `Structured ${generatedProject.scenes.length} storyboard scenes`,
-          status: 'done',
-        },
-        {
-          label: `Assigned ${generatedProject.selectedModelId.toUpperCase()} & camera cues`,
-          status: 'done',
-        },
-        { label: 'Synced live script & timeline workspace', status: 'done' },
-      ];
-
-      const assistantMsg: DirectorChatMessage = {
-        id: createChatId('msg-ast'),
-        role: 'assistant',
-        content: data.reply,
-        timestamp: currentIsoTimestamp(),
-        executionSteps: steps,
-        projectSnapshot: generatedProject,
-        providerUsed: data.providerUsed,
-      };
-
-      setEnhancedTagline(null);
-      setMessages((prev) => [...prev, assistantMsg]);
-      onProjectUpdate(generatedProject);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to generate storyboard script.';
-      setErrorMsg(msg);
-      setLastFailedPrompt(trimmed);
+      if (err instanceof Error && err.name === 'AbortError') {
+        setStreamStageText('Stream interrupted by user.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'Failed to generate storyboard script.';
+        setErrorMsg(msg);
+        setLastFailedPrompt(trimmed);
+      }
     } finally {
+      streamAbortRef.current = null;
       setIsSending(false);
       setActiveStepIdx(0);
+      setStreamPreviewText('');
     }
+  };
+
+  const handleStopStream = () => {
+    streamAbortRef.current?.abort();
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -200,6 +317,7 @@ export default function DirectorExecutiveChat({
           prompt: input,
           mode: 'video',
           checkpoint: project.selectedModelId,
+          textModelId: prefs.textModelId,
         }),
       });
       const data = await res.json();
@@ -250,31 +368,19 @@ export default function DirectorExecutiveChat({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center p-0.5 rounded-lg bg-[#0b0b10] border border-[#1f1f2d]">
-            <button
-              type="button"
-              onClick={() => setProvider('opensource')}
-              className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                provider === 'opensource'
-                  ? 'bg-[#1c1c28] text-white'
-                  : 'text-[#9494a8] hover:text-white'
+          <div
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0b0b10] border border-[#1f1f2d] text-[11px] font-semibold text-white whitespace-nowrap"
+            title="Active zero-key open-weight LLM (change in Header Models menu)"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                prefs.fullDuplexSse ? 'bg-emerald-400 animate-pulse' : 'bg-[#7b5cff]'
               }`}
-              title="Use free open-source LLM API (Pollinations)"
-            >
-              Open-Source
-            </button>
-            <button
-              type="button"
-              onClick={() => setProvider('gemini')}
-              className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                provider === 'gemini'
-                  ? 'bg-[#1c1c28] text-white'
-                  : 'text-[#9494a8] hover:text-white'
-              }`}
-              title="Use Gemini 4 Hydrogen free-tier API"
-            >
-              Gemini
-            </button>
+            />
+            <span>{activeTextModel.name}</span>
+            {prefs.fullDuplexSse && (
+              <span className="text-[10px] font-mono text-[#e23be2]">SSE</span>
+            )}
           </div>
 
           <button
@@ -385,6 +491,17 @@ export default function DirectorExecutiveChat({
                 </div>
               );
             })}
+            {streamStageText && (
+              <div className="mt-2 pt-2 border-t border-[#1f1f2d] flex items-center gap-1.5 text-[11px] font-mono text-[#e23be2]">
+                <Radio className="w-3 h-3 animate-pulse shrink-0" />
+                <span className="truncate">{streamStageText}</span>
+              </div>
+            )}
+            {streamPreviewText && (
+              <div className="mt-1.5 p-2 rounded-lg bg-[#0b0b10] border border-[#232332] text-[10px] font-mono text-[#9a9ab0] line-clamp-3 whitespace-pre-wrap">
+                {streamPreviewText}
+              </div>
+            )}
           </div>
         )}
 
@@ -447,7 +564,7 @@ export default function DirectorExecutiveChat({
             autoCorrect="off"
             spellCheck="false"
             suppressHydrationWarning
-            placeholder="Enter keywords or describe your video concept (e.g. 'neon rain alley') and enhance or send…"
+            placeholder={t.director.askPlaceholder}
             className="w-full bg-transparent text-sm text-white placeholder-[#6d6d85] focus:outline-none resize-none leading-relaxed"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1a1a26] mt-1.5">
@@ -475,23 +592,25 @@ export default function DirectorExecutiveChat({
                 <span>{isEnhancingInput ? 'Enhancing…' : 'Prompt Enhancer'}</span>
               </button>
 
-              <button
-                type="submit"
-                disabled={isSending || !input.trim()}
-                className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e23be2] to-[#7b5cff] hover:brightness-110 text-xs font-bold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
-              >
-                {isSending ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Directing…</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Generate Script</span>
-                  </>
-                )}
-              </button>
+              {isSending ? (
+                <button
+                  type="button"
+                  onClick={handleStopStream}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs font-bold text-rose-200 flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop Stream</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim()}
+                  className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e23be2] to-[#7b5cff] hover:brightness-110 text-xs font-bold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{prefs.fullDuplexSse ? 'Stream Script' : 'Generate Script'}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

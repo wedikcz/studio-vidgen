@@ -22,7 +22,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { MediaItem } from '@/lib/types';
 import { GRADIENTS } from '@/lib/data';
 import { useAuth } from '@/lib/auth';
-import { createSyntheticVideoBlob } from '@/lib/videoSynth';
+import {
+  createSyntheticVideoResult,
+  detectVideoExtension,
+} from '@/lib/videoSynth';
 import { createSyntheticImageBlob } from '@/lib/imageSynth';
 
 interface LightboxModalProps {
@@ -143,45 +146,52 @@ export default function LightboxModal({
     try {
       if (isVideo) {
         if (item.videoUrl) {
+          const ext = detectVideoExtension(item.videoUrl);
           if (item.videoUrl.startsWith('blob:') || item.videoUrl.startsWith('data:')) {
-            triggerFileSave(item.videoUrl, `pornworks-${item.mediaType}-${item.id}.webm`);
+            triggerFileSave(item.videoUrl, `aethercut-${item.mediaType}-${item.id}.${ext}`);
           } else {
             const res = await fetch(item.videoUrl);
             const blob = await res.blob();
+            const realExt = detectVideoExtension(item.videoUrl, blob.type);
             const objUrl = URL.createObjectURL(blob);
-            triggerFileSave(objUrl, `pornworks-${item.mediaType}-${item.id}.webm`, true);
+            triggerFileSave(objUrl, `aethercut-${item.mediaType}-${item.id}.${realExt}`, true);
           }
         } else {
-          // Synthesize playable WebM video directly for download
+          // Synthesize playable MP4/WebM video with ambient audio directly for download
           const durSec = parseInt((item.duration || '5').replace(/[^\d]/g, ''), 10) || 5;
           const ar = item.aspectRatio === '9:16' ? '9:16' : '16:9';
-          const synthUrl = await createSyntheticVideoBlob(
+          const synth = await createSyntheticVideoResult(
             item.prompt,
             item.style || 'Cinematic Cinema',
             item.cameraMotion || 'Dynamic Push-In',
             Math.min(durSec, 5),
             ar,
-            item.hue
+            item.hue,
+            {
+              interpolationMode: 'smooth-morph',
+              includeAudio: true,
+              exportFormat: 'auto',
+            }
           );
-          if (synthUrl) {
-            triggerFileSave(synthUrl, `pornworks-${item.mediaType}-${item.id}.webm`, true);
+          if (synth?.url) {
+            triggerFileSave(synth.url, `aethercut-${item.mediaType}-${item.id}.${synth.extension}`, true);
           }
         }
       } else {
         if (item.imageUrl) {
           if (item.imageUrl.startsWith('data:') || item.imageUrl.startsWith('blob:')) {
-            triggerFileSave(item.imageUrl, `pornworks-image-${item.id}.png`);
+            triggerFileSave(item.imageUrl, `aethercut-image-${item.id}.png`);
           } else {
             const res = await fetch(item.imageUrl);
             const blob = await res.blob();
             const objUrl = URL.createObjectURL(blob);
-            triggerFileSave(objUrl, `pornworks-image-${item.id}.png`, true);
+            triggerFileSave(objUrl, `aethercut-image-${item.id}.png`, true);
           }
         } else {
           const pngBlob = await createSyntheticImageBlob(item);
           if (pngBlob) {
             const objUrl = URL.createObjectURL(pngBlob);
-            triggerFileSave(objUrl, `pornworks-image-${item.id}.png`, true);
+            triggerFileSave(objUrl, `aethercut-image-${item.id}.png`, true);
           }
         }
       }

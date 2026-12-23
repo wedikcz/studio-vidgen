@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Globe, Menu, X, ChevronDown, Check } from 'lucide-react';
+import { Globe, Menu, X, ChevronDown, Check, Cpu } from 'lucide-react';
 import { LANGUAGES } from '@/lib/data';
 import { Language, MediaType } from '@/lib/types';
 import { useLanguage } from '@/lib/storageHooks';
+import { useTranslations } from '@/lib/i18n';
+import { findOpenWeightModel, useOpenWeightPreferences } from '@/lib/openWeightModels';
 import UserProfileMenu from './UserProfileMenu';
+import OpenWeightHubModal, { type HubSection } from './OpenWeightHubModal';
 
-export type AppNavTab = 'director' | MediaType | 'gallery';
+export type AppNavTab = 'director' | MediaType | 'gallery' | 'mcp';
 
 interface HeaderProps {
   activeTab: AppNavTab;
@@ -18,6 +21,7 @@ interface HeaderProps {
   onSelectMyCreations: (subTab?: 'creations' | 'history') => void;
   isMyCreationsActive: boolean;
   myCreationsTab?: 'creations' | 'history';
+  onOpenHub?: (section: HubSection) => void;
 }
 
 export default function Header({
@@ -29,9 +33,14 @@ export default function Header({
   onSelectMyCreations,
   isMyCreationsActive,
   myCreationsTab = 'creations',
+  onOpenHub,
 }: HeaderProps) {
   const [selectedLang, setSelectedLang] = useLanguage();
+  const t = useTranslations();
+  const { prefs } = useOpenWeightPreferences();
+  const activeTextModel = findOpenWeightModel(prefs.textModelId, 'text');
   const [isLangOpen, setIsLangOpen] = useState(false);
+  const [isHubOpen, setIsHubOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const langDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -52,10 +61,11 @@ export default function Header({
   };
 
   const navItems: { label: string; key: AppNavTab }[] = [
-    { label: 'AI Director', key: 'director' },
-    { label: 'Studio', key: 'image' },
-    { label: 'Video', key: 'video' },
-    { label: 'Gallery', key: 'gallery' },
+    { label: t.nav.director, key: 'director' },
+    { label: t.nav.studio, key: 'image' },
+    { label: t.nav.video, key: 'video' },
+    { label: t.nav.gallery, key: 'gallery' },
+    { label: t.nav.registry, key: 'mcp' },
   ];
 
   return (
@@ -70,7 +80,7 @@ export default function Header({
           onClick={() => onSelectTab('director')}
           className="text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 p-0"
         >
-          PornWorks <span className="gradient-text font-extrabold">AI</span>
+          AetherCut <span className="gradient-text font-extrabold">Studio</span>
         </button>
 
         {/* Zone 2: Clean Desktop Navigation Links (5 concise items) */}
@@ -98,13 +108,24 @@ export default function Header({
               onClick={onOpenSuperpowers}
               className="py-1.5 text-sm font-medium text-[#e23be2] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 border-transparent"
             >
-              AI Superpowers
+              {t.nav.superpowers}
             </button>
           )}
         </nav>
 
-        {/* Zone 3: Account & Language Action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Open-Weight Hub, Language & Account */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => (onOpenHub ? onOpenHub('models') : setIsHubOpen(true))}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#13131c] border border-[#2a2a3f] hover:border-[#e23be2]/60 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Open-Weight Models, Full-Duplex SSE & Hugging Face Hub (Zero API Keys)"
+          >
+            <Cpu className="w-3.5 h-3.5 text-[#e23be2]" />
+            <span className="hidden lg:inline">{activeTextModel.name}</span>
+            <span className="hidden sm:inline lg:hidden">Models</span>
+          </button>
+
           <div className="relative" ref={langDropdownRef}>
             <button
               id="langBtn"
@@ -123,7 +144,7 @@ export default function Header({
                 className="absolute right-0 top-full mt-2 w-56 max-h-72 overflow-y-auto rounded-xl bg-[#13131c] border border-[#232332] shadow-2xl p-1.5 z-50"
               >
                 <div className="px-3 py-1.5 text-[11px] font-semibold text-[#9494a8] border-b border-[#232332] mb-1">
-                  Language ({LANGUAGES.length} supported)
+                  {t.nav.languageLabel} ({LANGUAGES.length})
                 </div>
                 {LANGUAGES.map((lang) => {
                   const isSelected = selectedLang.code === lang.code;
@@ -203,11 +224,21 @@ export default function Header({
               }}
               className="flex items-center justify-between w-full px-3.5 py-2.5 rounded-lg text-sm font-medium text-[#e23be2] hover:bg-[#171724] transition-colors cursor-pointer"
             >
-              <span>AI Superpowers</span>
+              <span>{t.nav.superpowers}</span>
               <span className="text-xs text-[#e23be2]">→</span>
             </button>
           )}
         </div>
+      )}
+      {!onOpenHub && (
+        <OpenWeightHubModal
+          isOpen={isHubOpen}
+          onClose={() => setIsHubOpen(false)}
+          onOpenFullRegistry={() => {
+            setIsHubOpen(false);
+            onSelectTab('mcp');
+          }}
+        />
       )}
     </header>
   );

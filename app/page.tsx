@@ -19,10 +19,12 @@ import AISuperpowersModal, {
   StudioInjectionPayload,
   SuperpowerTab,
 } from '@/components/AISuperpowersModal';
+import McpRegistryDashboard from '@/components/McpRegistryDashboard';
+import OpenWeightHubModal, { type HubSection } from '@/components/OpenWeightHubModal';
 import { MediaItem, MediaType, SortOption } from '@/lib/types';
 import { INITIAL_GALLERY_DATA } from '@/lib/data';
 import { useUserLikes } from '@/lib/storageHooks';
-import { useAuth } from '@/lib/auth';
+import { useAuth, syncSessionFromBackend } from '@/lib/auth';
 import {
   checkContentModeration,
   getStoredModerationQueue,
@@ -32,6 +34,7 @@ import {
 } from '@/lib/moderation';
 import { useGenerationHistory, GenerationHistoryEntry } from '@/lib/history';
 import { useDirectorProjectStorage } from '@/lib/directorStorage';
+import { loadPersistedGalleryItems, persistGalleryItem } from '@/lib/galleryStorage';
 import { createSyntheticImageDataUrl } from '@/lib/imageSynth';
 
 export default function HomePage() {
@@ -44,10 +47,16 @@ export default function HomePage() {
   const [likedIds, toggleLike] = useUserLikes();
   const [selectedLightboxItem, setSelectedLightboxItem] = useState<MediaItem | null>(null);
 
-  // Split-screen AI Director workspace state (automatically persisted in localStorage)
+  // Split-screen AI Director workspace state (multi-project localStorage + IndexedDB media)
   const {
     project: directorProject,
+    projects: directorProjects,
+    activeProjectId: activeDirectorProjectId,
     saveProject: setDirectorProject,
+    createProject: createDirectorProject,
+    switchProject: switchDirectorProject,
+    duplicateProject: duplicateDirectorProject,
+    deleteProject: deleteDirectorProject,
     resetProject: resetDirectorProject,
   } = useDirectorProjectStorage();
 
@@ -63,6 +72,15 @@ export default function HomePage() {
   const [myCreationsTab, setMyCreationsTab] = useState<'creations' | 'history'>('creations');
   const [remixItem, setRemixItem] = useState<MediaItem | null>(null);
   const [remixCounter, setRemixCounter] = useState<number>(0);
+  const [isHubModalOpen, setIsHubModalOpen] = useState<boolean>(false);
+  const [hubModalSection, setHubModalSection] = useState<HubSection>('models');
+  const [hubModalKey, setHubModalKey] = useState<number>(0);
+
+  const openHubTo = (section: HubSection) => {
+    setHubModalSection(section);
+    setHubModalKey((k) => k + 1);
+    setIsHubModalOpen(true);
+  };
 
   const [moderationQueue] = useModerationQueue();
   const { currentUser } = useAuth();
@@ -73,6 +91,22 @@ export default function HomePage() {
     clearHistory: clearUserHistory,
   } = useGenerationHistory(currentUser?.id);
   const [, startTransition] = useTransition();
+
+  useEffect(() => {
+    void syncSessionFromBackend();
+    let cancelled = false;
+    void loadPersistedGalleryItems().then((saved) => {
+      if (cancelled || saved.length === 0) return;
+      setGalleryItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const uniqueSaved = saved.filter((x) => !seen.has(x.id));
+        return uniqueSaved.length > 0 ? [...uniqueSaved, ...prev] : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sync state with URL hash on load
   useEffect(() => {
@@ -108,6 +142,9 @@ export default function HomePage() {
       } else if (hash === '#flick') {
         setActiveTab('flick');
         setActiveMode('flick');
+        setIsMyCreationsActive(false);
+      } else if (hash === '#mcp' || hash === '#registry') {
+        setActiveTab('mcp');
         setIsMyCreationsActive(false);
       }
     };
@@ -167,7 +204,7 @@ export default function HomePage() {
   // Handle new created item from Studio or AI Director Workspace
   const handleNewGeneration = (newItem: MediaItem, shouldScroll: boolean = true) => {
     const userId = currentUser?.id || 'guest-user';
-    const userEmail = currentUser?.email || 'guest@pornworks.ai';
+    const userEmail = currentUser?.email || 'guest@aethercut.studio';
     const timestamp = newItem.timestamp || new Date().toISOString();
 
     const modResult = checkContentModeration(newItem.prompt, newItem.negativePrompt);
@@ -198,7 +235,7 @@ export default function HomePage() {
     const fallbackUrl =
       typeof window !== 'undefined'
         ? `${window.location.origin}/#gallery?item=${newItem.id}`
-        : `https://cdn.pornworks.ai/renders/${userId}/${newItem.id}`;
+        : `https://cdn.aethercut.studio/renders/${userId}/${newItem.id}`;
 
     const finalOutputUrl = newItem.videoUrl || newItem.imageUrl || fallbackUrl;
 
@@ -222,6 +259,7 @@ export default function HomePage() {
     });
 
     setGalleryItems((prev) => [itemWithUser, ...prev]);
+    void persistGalleryItem(itemWithUser);
     if (shouldScroll) {
       setTimeout(() => {
         document.getElementById('gallerySection')?.scrollIntoView({ behavior: 'smooth' });
@@ -240,7 +278,7 @@ export default function HomePage() {
     errorMessage: string;
   }) => {
     const userId = currentUser?.id || 'guest-user';
-    const userEmail = currentUser?.email || 'guest@pornworks.ai';
+    const userEmail = currentUser?.email || 'guest@aethercut.studio';
 
     addHistoryEntry({
       id: `hist-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -409,6 +447,9 @@ export default function HomePage() {
     setIsMyCreationsActive(false);
     if (tab === 'director') {
       history.replaceState(null, '', '#director');
+    } else if (tab === 'mcp') {
+      history.replaceState(null, '', '#mcp');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (tab === 'gallery') {
       history.replaceState(null, '', '#gallery');
       scrollToGallery();
@@ -479,10 +520,34 @@ export default function HomePage() {
         }}
         isMyCreationsActive={isMyCreationsActive}
         myCreationsTab={myCreationsTab}
+        onOpenHub={openHubTo}
       />
 
-      {/* Primary View: Split-Screen Manus-Style AI Director OR Studio/Gallery */}
-      {activeTab === 'director' && !isMyCreationsActive ? (
+      {/* Unified Open-Weight, JWT, MCP & Free Hosting Hub Modal */}
+      <OpenWeightHubModal
+        key={hubModalKey}
+        isOpen={isHubModalOpen}
+        initialSection={hubModalSection}
+        onClose={() => setIsHubModalOpen(false)}
+        onOpenFullRegistry={() => {
+          setIsHubModalOpen(false);
+          handleNavSelect('mcp');
+        }}
+      />
+
+      {/* Primary View: Split-Screen Manus-Style AI Director, MCP Registry, OR Studio/Gallery */}
+      {activeTab === 'mcp' && !isMyCreationsActive ? (
+        <>
+          <main className="flex-1 w-full">
+            <McpRegistryDashboard
+              onOpenJwtAuth={() => openHubTo('jwt')}
+              onOpenBackends={() => openHubTo('backends')}
+              onPublishVideo={(item) => handleNewGeneration(item, false)}
+            />
+          </main>
+          <Footer />
+        </>
+      ) : activeTab === 'director' && !isMyCreationsActive ? (
         <main className="flex-1 w-full max-w-[1600px] mx-auto grid grid-cols-1 lg:grid-cols-12 lg:h-[calc(100vh-4rem)] lg:overflow-hidden border-x border-[#1f1f2d]">
           {/* Left Pane: Conversational AI Director */}
           <div className="lg:col-span-5 lg:h-full lg:overflow-hidden min-h-[540px]">
@@ -497,7 +562,13 @@ export default function HomePage() {
           <div className="lg:col-span-7 lg:h-full lg:overflow-hidden">
             <DirectorWorkspace
               project={directorProject}
+              projects={directorProjects}
+              activeProjectId={activeDirectorProjectId}
               onProjectChange={(next) => setDirectorProject(next)}
+              onSwitchProject={switchDirectorProject}
+              onCreateProject={createDirectorProject}
+              onDuplicateProject={duplicateDirectorProject}
+              onDeleteProject={deleteDirectorProject}
               onPublishMedia={(item) => handleNewGeneration(item, false)}
               onOpenSuperpowers={(tab = 'vision') => {
                 setSuperpowersTab(tab);
@@ -532,6 +603,7 @@ export default function HomePage() {
                     key={`${activeMode}-${remixCounter}`}
                     initialMode={activeMode}
                     remixSource={remixItem}
+                    galleryAssets={galleryItems}
                     injectedSuperpower={injectedSuperpower}
                     onOpenSuperpowers={(tab = 'vision') => {
                       setSuperpowersTab(tab);

@@ -2,25 +2,31 @@
 
 import React, { useState } from 'react';
 import { ExternalLink, X, ShieldCheck, FileText, Users } from 'lucide-react';
+import { useTranslations } from '@/lib/i18n';
+
+import { useLanguage } from '@/lib/storageHooks';
 
 type PolicyDocKey = 'tos' | 'privacy' | 'affiliate' | null;
 
 const POLICY_DOCS: Record<Exclude<PolicyDocKey, null>, { title: string; body: string }> = {
   tos: {
     title: 'Terms of Service & Content Compliance',
-    body: 'PornWorks AI is strictly restricted to consenting adults (18+ or legal age of majority). All generated prompts and media undergo automated safety screening against prohibited content, including non-consensual imagery, underage depictions, and illegal acts. Flagged items are routed to manual compliance review and blocked from public feeds.',
+    body: 'AetherCut Studio provides zero-API-key creative AI tools for images, videos, and storyboard production. All generated prompts undergo automated safety screening against prohibited content. Flagged items are routed to manual review and blocked from public feeds.',
   },
   privacy: {
     title: 'Privacy Policy & Local Workspace Storage',
-    body: 'User accounts, likes, generation history logs, and AI Director storyboard scripts are stored locally in your browser unless explicitly exported. Prompts sent to AI enhancement or director chat endpoints are processed transiently to return structured creative output.',
+    body: 'Projects, likes, generation history, and saved Gallery media are stored locally in your browser (IndexedDB & localStorage) unless explicitly exported. Authentication uses HttpOnly JWT cookies with zero passwords stored in browser storage.',
   },
   affiliate: {
-    title: 'Creator & Studio Affiliate Program',
-    body: 'Verified 18+ digital artists, video directors, and studio partners can share custom checkpoints, LUT grades, and storyboard templates across the community gallery with full attribution and remix tracking.',
+    title: 'Creator & Studio Partner Program',
+    body: 'Digital artists, video directors, and open-weight model creators can share custom prompts, LUT grades, and storyboard templates across the community gallery with full remix tracking.',
   },
 };
 
 export default function Footer() {
+  const t = useTranslations();
+  const [selectedLang] = useLanguage();
+  const isCs = selectedLang.code === 'cs';
   const [activeDoc, setActiveDoc] = useState<PolicyDocKey>(null);
 
   return (
@@ -30,15 +36,17 @@ export default function Footer() {
           {/* Logo & Info */}
           <div className="space-y-2 max-w-sm">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#e23be2] to-[#7b5cff] shadow-[0_0_15px_#e23be2] flex items-center justify-center text-white text-xs font-bold">
-                18+
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#e23be2] to-[#7b5cff] flex items-center justify-center text-white text-xs font-bold">
+                AC
               </div>
               <span className="text-lg font-black tracking-tight text-white">
-                PornWorks <span className="gradient-text font-black">AI</span>
+                AetherCut <span className="gradient-text font-black">Studio</span>
               </span>
             </div>
             <p className="text-xs text-[#9a9ab0] leading-relaxed">
-              High-speed AI adult content studio powered by multi-model video direction, real-time LUT grading, and automated safety moderation.
+              {isCs
+                ? 'Zero-API-key AI video a mediální studio s open-weight modely, Hugging Face Spaces, vlastním Ollama/ComfyUI a MP4/WebM exportem.'
+                : 'Zero-API-key AI video and media studio powered by open-weight models, Hugging Face Spaces, self-hosted Ollama/ComfyUI, and MP4/WebM export.'}
             </p>
           </div>
 
@@ -49,15 +57,15 @@ export default function Footer() {
               onClick={() => setActiveDoc('affiliate')}
               className="hover:text-white transition-colors cursor-pointer"
             >
-              Affiliate Program
+              {t.footer.affiliate}
             </button>
             <a
-              href="https://x.com/PornWorksAI"
+              href="https://huggingface.co"
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-white transition-colors flex items-center gap-1"
             >
-              <span>Twitter/X</span>
+              <span>Hugging Face</span>
               <ExternalLink className="w-3 h-3 opacity-60" />
             </a>
             <a
@@ -75,7 +83,7 @@ export default function Footer() {
               onClick={() => setActiveDoc('tos')}
               className="hover:text-white transition-colors cursor-pointer"
             >
-              Terms of Service
+              {t.footer.tos}
             </button>
             <button
               type="button"
@@ -83,7 +91,7 @@ export default function Footer() {
               onClick={() => setActiveDoc('privacy')}
               className="hover:text-white transition-colors cursor-pointer"
             >
-              Privacy Policy
+              {t.footer.privacy}
             </button>
           </div>
 
@@ -104,11 +112,11 @@ export default function Footer() {
         {/* Copyright notice */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left text-xs text-[#9a9ab0]">
           <p>
-            © PornWorks AI 2026 — 18+ AI Creative Studio &amp; Video Director Platform.
+            © AetherCut Studio 2026 — Open-Weight AI Video Director &amp; Media Studio.
           </p>
           <div className="flex items-center gap-4 shrink-0 text-[11px]">
-            <span>18+ Compliance Enforced</span>
-            <span>Local Workspace Persistence</span>
+            <span>{isCs ? 'Bez placených API klíčů' : 'Zero Commercial API Keys'}</span>
+            <span>{t.footer.localPersistence}</span>
           </div>
         </div>
       </div>
@@ -152,7 +160,7 @@ export default function Footer() {
                 onClick={() => setActiveDoc(null)}
                 className="px-4 py-2 rounded-xl bg-[#1e1e2f] hover:bg-[#2a2a42] border border-[#32324a] text-xs font-bold text-white cursor-pointer"
               >
-                Close
+                {t.footer.close}
               </button>
             </div>
           </div>

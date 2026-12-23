@@ -31,6 +31,10 @@ import {
   X,
   Globe,
   Cpu,
+  Music,
+  GitCompare,
+  FolderOpen,
+  Rocket,
 } from 'lucide-react';
 import { MediaType, MediaItem } from '@/lib/types';
 import {
@@ -45,7 +49,14 @@ import {
   DIRECTOR_VIDEO_MODELS,
   DirectorVideoModelId,
 } from '@/lib/directorTypes';
-import { createSyntheticVideoBlob } from '@/lib/videoSynth';
+import {
+  createSyntheticVideoResult,
+  detectSupportedVideoFormats,
+  detectVideoExtension,
+  type InterpolationMode,
+  type SupportedVideoFormatInfo,
+  type VideoExportFormat,
+} from '@/lib/videoSynth';
 import { createSyntheticImageDataUrl } from '@/lib/imageSynth';
 import {
   checkContentModeration,
@@ -53,11 +64,36 @@ import {
   saveStoredModerationQueue,
 } from '@/lib/moderation';
 import { useAuth } from '@/lib/auth';
+import { useOpenWeightPreferences } from '@/lib/openWeightModels';
+import { useLanguage } from '@/lib/storageHooks';
+import StudioTemplatesPanel from './StudioTemplatesPanel';
+import StudioAudioPanel from './StudioAudioPanel';
+import StudioComparePanel from './StudioComparePanel';
+import StudioAssetTray from './StudioAssetTray';
+import VideoGenShipPanel from './VideoGenShipPanel';
+import AdaptiveSupportPanel, {
+  ADAPTIVE_PROFILES,
+  type AdaptiveProfileId,
+} from './AdaptiveSupportPanel';
 import type { StudioInjectionPayload, SuperpowerTab } from './AISuperpowersModal';
+
+const subscribeStudioNoop = () => () => {};
+const getStudioFormatsClient = () => JSON.stringify(detectSupportedVideoFormats());
+const getStudioFormatsServer = () =>
+  JSON.stringify([
+    {
+      id: 'auto',
+      label: 'Auto (MP4 / WebM)',
+      mimeType: 'video/webm',
+      extension: 'webm',
+      supported: true,
+    },
+  ]);
 
 interface GeneratorStudioProps {
   initialMode?: MediaType;
   remixSource?: MediaItem | null;
+  galleryAssets?: MediaItem[];
   injectedSuperpower?: StudioInjectionPayload | null;
   onOpenSuperpowers?: (tab?: SuperpowerTab) => void;
   onGenerationComplete: (newItem: MediaItem) => void;
@@ -147,15 +183,34 @@ function extractTagsFromPrompt(prompt: string, mode: MediaType): string[] {
 export default function GeneratorStudio({
   initialMode = 'image',
   remixSource = null,
+  galleryAssets = [],
   injectedSuperpower = null,
   onOpenSuperpowers,
   onGenerationComplete,
   onGenerationFailed,
 }: GeneratorStudioProps) {
   const { currentUser } = useAuth();
+  const [selectedLang] = useLanguage();
+  const isCs = selectedLang.code === 'cs';
+  const { prefs: openWeightPrefs } = useOpenWeightPreferences();
+  const formatsJson = React.useSyncExternalStore(
+    subscribeStudioNoop,
+    getStudioFormatsClient,
+    getStudioFormatsServer
+  );
+  const supportedFormats = React.useMemo<SupportedVideoFormatInfo[]>(() => {
+    try {
+      return JSON.parse(formatsJson) as SupportedVideoFormatInfo[];
+    } catch {
+      return [];
+    }
+  }, [formatsJson]);
   const [mode, setMode] = useState<MediaType>(
     injectedSuperpower?.mode || remixSource?.mediaType || initialMode
   );
+  const [studioView, setStudioView] = useState<
+    'image' | 'video' | 'flick' | 'ship' | 'audio' | 'compare' | 'assets'
+  >(injectedSuperpower?.mode || remixSource?.mediaType || initialMode);
   const [isBatchMode, setIsBatchMode] = useState<boolean>(false);
 
   // Single Prompt states
@@ -201,7 +256,9 @@ export default function GeneratorStudio({
   );
   const [videoModelId, setVideoModelId] = useState<DirectorVideoModelId>('wan-2.2');
   const [i2vReferenceUrl, setI2vReferenceUrl] = useState<string>('');
+  const [i2vEndReferenceUrl, setI2vEndReferenceUrl] = useState<string>('');
   const i2vInputRef = useRef<HTMLInputElement | null>(null);
+  const i2vEndInputRef = useRef<HTMLInputElement | null>(null);
   const [aspectRatio, setAspectRatio] = useState<string>(remixSource?.aspectRatio || '16:9');
   const [resolution, setResolution] = useState<string>('1080p');
 
@@ -209,6 +266,15 @@ export default function GeneratorStudio({
   const [videoDuration, setVideoDuration] = useState<'5s' | '10s' | '15s'>('10s');
   const [videoStyle, setVideoStyle] = useState<string>(VIDEO_STYLES[0].name);
   const [cameraMotion, setCameraMotion] = useState<string>(CAMERA_MOTIONS[0].name);
+  const [tryHfGradio, setTryHfGradio] = useState<boolean>(true);
+  const [interpolationMode, setInterpolationMode] = useState<InterpolationMode>('smooth-morph');
+  const [includeAudio, setIncludeAudio] = useState<boolean>(true);
+  const [audioMood, setAudioMood] = useState<'ambient' | 'warm' | 'pulse'>('ambient');
+  const [exportFormat, setExportFormat] = useState<VideoExportFormat>('auto');
+  const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
+  const [motionIntensity, setMotionIntensity] = useState<number>(1);
+  const [captionText, setCaptionText] = useState<string>('');
+  const [adaptiveProfile, setAdaptiveProfile] = useState<AdaptiveProfileId>('balanced');
 
   const selectedVideoModel =
     DIRECTOR_VIDEO_MODELS.find((m) => m.id === videoModelId) || DIRECTOR_VIDEO_MODELS[0];
@@ -244,8 +310,21 @@ export default function GeneratorStudio({
     reader.readAsDataURL(file);
   };
 
+  const handleI2vEndUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setI2vEndReferenceUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSelectMode = (newMode: MediaType) => {
     setMode(newMode);
+    setStudioView(newMode);
     if (newMode === 'video') {
       if (aspectRatio !== '16:9' && aspectRatio !== '9:16') {
         setAspectRatio('16:9');
@@ -433,10 +512,56 @@ export default function GeneratorStudio({
 
     if (mode === 'video') {
       const validRatio: '16:9' | '9:16' = aspectRatio === '9:16' ? '9:16' : '16:9';
-      onProgress(18, `Synthesizing AI Keyframes (${selectedVideoModel.name})…`);
+
+      if (tryHfGradio && !i2vReferenceUrl && !i2vEndReferenceUrl) {
+        onProgress(16, `Checking HF Gradio Space (${selectedVideoModel.name})…`);
+        try {
+          const hfRes = await fetch('/api/video/hf-clip', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ modelId: videoModelId, prompt: trimmedPrompt }),
+          });
+          const hfData = (await hfRes.json()) as { ok?: boolean; videoUrl?: string; provider?: string };
+          if (
+            hfRes.ok &&
+            hfData.ok &&
+            typeof hfData.videoUrl === 'string' &&
+            hfData.videoUrl.startsWith('https://')
+          ) {
+            onProgress(100, `Real clip ready from ${hfData.provider || 'Hugging Face Space'}`);
+            return {
+              id: itemId,
+              prompt: trimmedPrompt,
+              negativePrompt: negativePrompt.trim(),
+              tags: [...matchedTags, selectedVideoModel.id, 'hf-space'],
+              likes: '1.5k',
+              numericLikes: 1500,
+              hue,
+              mediaType: 'video',
+              checkpoint: selectedVideoModel.engineLabel,
+              aspectRatio: validRatio,
+              createdAt: 'Just now',
+              timestamp: new Date().toISOString(),
+              featured: true,
+              resolution: `${resolution} ${selectedVideoModel.fps}fps`,
+              seed: seedValue,
+              duration: videoDuration,
+              style: videoStyle,
+              cameraMotion,
+              videoUrl: hfData.videoUrl,
+              fps: selectedVideoModel.fps,
+            };
+          }
+        } catch {
+          // continue seamlessly to keyframe interpolation
+        }
+      }
+
+      onProgress(24, `Synthesizing AI Keyframes (${selectedVideoModel.name})…`);
 
       const videoPayload = {
         prompt: trimmedPrompt,
+        negativePrompt: negativePrompt.trim(),
         aspectRatio: validRatio,
         duration: videoDuration,
         style: videoStyle,
@@ -445,9 +570,11 @@ export default function GeneratorStudio({
         modelId: videoModelId,
         seed: seedValue,
         referenceImageUrl: i2vReferenceUrl || undefined,
+        endReferenceImageUrl: i2vEndReferenceUrl || undefined,
       };
 
-      let keyframes: string[] = i2vReferenceUrl ? [i2vReferenceUrl] : [];
+      let keyframes: string[] = [i2vReferenceUrl, i2vEndReferenceUrl].filter(Boolean);
+      let videoProviderLabel = selectedVideoModel.name;
       try {
         const genRes = await fetch('/api/video/generate', {
           method: 'POST',
@@ -455,27 +582,47 @@ export default function GeneratorStudio({
           body: JSON.stringify(videoPayload),
         });
         const genData = await genRes.json();
+        if (genData.provider) {
+          videoProviderLabel = genData.provider;
+        }
         if (Array.isArray(genData.keyframes) && genData.keyframes.length > 0) {
-          keyframes = genData.keyframes;
+          const nextStart = i2vReferenceUrl || genData.keyframes[0];
+          const nextEnd = i2vEndReferenceUrl || genData.keyframes[1] || genData.keyframes[0];
+          keyframes = [nextStart, nextEnd].filter(Boolean);
         }
       } catch {
-        // Fallback to local keyframe/motion synthesis
+        videoProviderLabel = 'Local Motion Synthesizer (Fallback)';
       }
 
-      onProgress(64, `Rendering ${selectedVideoModel.name} keyframe motion…`);
+      onProgress(64, `Rendering ${selectedVideoModel.name} via ${videoProviderLabel}…`);
       const durSec = parseInt(videoDuration.replace('s', ''), 10) || 10;
-      const videoBlobUrl = await createSyntheticVideoBlob(
+      const synthResult = await createSyntheticVideoResult(
         trimmedPrompt,
         `${selectedVideoModel.name} · ${videoStyle}`,
         cameraMotion,
         durSec,
         validRatio,
         hue,
-        { engineLabel: selectedVideoModel.name },
+        {
+          engineLabel: selectedVideoModel.name,
+          interpolationMode,
+          includeAudio,
+          audioMood,
+          exportFormat,
+          speedMultiplier,
+          motionIntensity,
+          captionText: captionText.trim() || undefined,
+          fpsOverride: ADAPTIVE_PROFILES[adaptiveProfile].fps,
+          videoBitsPerSecond: ADAPTIVE_PROFILES[adaptiveProfile].bitrate,
+        },
         keyframes
       );
+      const outExt = synthResult?.extension || 'webm';
 
-      onProgress(100, 'Finalized Open-Source WebM clip');
+      onProgress(
+        100,
+        `Finalized ${outExt.toUpperCase()} clip${synthResult?.hasAudio ? ' + audio' : ''}`
+      );
 
       return {
         id: itemId,
@@ -496,7 +643,7 @@ export default function GeneratorStudio({
         duration: videoDuration,
         style: videoStyle,
         cameraMotion,
-        videoUrl: videoBlobUrl,
+        videoUrl: synthResult?.url || '',
         imageUrl: keyframes[0] || undefined,
         fps: selectedVideoModel.fps,
       };
@@ -506,9 +653,10 @@ export default function GeneratorStudio({
     onProgress(22, `Sampling ${checkpoint} (seed ${seedValue})…`);
     const resLabel = mode === 'flick' ? 'GIF / Flick' : resolution;
     let imageDataUrl = '';
+    let imageProviderLabel = 'Local Canvas Synthesizer (Fallback)';
 
     try {
-      onProgress(54, 'Running neural diffusion render…');
+      onProgress(54, 'Running neural diffusion with fallback chain…');
       const imgRes = await fetch('/api/image/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -519,18 +667,22 @@ export default function GeneratorStudio({
           seed: seedValue,
           checkpoint,
           mode,
+          modelId: openWeightPrefs.imageModelId,
         }),
       });
       const imgData = await imgRes.json();
+      if (imgData.provider) {
+        imageProviderLabel = imgData.provider;
+      }
       if (imgRes.ok && !imgData.simulated && imgData.imageUrl) {
         imageDataUrl = imgData.imageUrl;
       }
     } catch {
-      // Fall back to local canvas renderer below
+      imageProviderLabel = 'Local Canvas Synthesizer (Fallback)';
     }
 
     if (!imageDataUrl) {
-      onProgress(82, 'Rendering local preview buffer…');
+      onProgress(82, `Upstream unavailable — ${imageProviderLabel}…`);
       imageDataUrl = createSyntheticImageDataUrl({
         id: itemId,
         prompt: trimmedPrompt,
@@ -543,7 +695,7 @@ export default function GeneratorStudio({
       });
     }
 
-    onProgress(100, 'Rendered output');
+    onProgress(100, `Rendered via ${imageProviderLabel}`);
 
     return {
       id: itemId,
@@ -574,7 +726,7 @@ export default function GeneratorStudio({
         prompt: blockedPrompt,
         negativePrompt: negativePrompt.trim(),
         userId: currentUser?.id || 'guest-user',
-        userEmail: currentUser?.email || 'guest@pornworks.ai',
+        userEmail: currentUser?.email || 'guest@aethercut.studio',
         riskScore,
         reason,
         status: 'pending_review',
@@ -726,7 +878,7 @@ export default function GeneratorStudio({
             mode,
             prompt: slot.prompt.trim(),
             negativePrompt: negativePrompt.trim(),
-            checkpoint: mode === 'video' ? 'Veo 3.1 Fast Preview' : checkpoint,
+            checkpoint: mode === 'video' ? selectedVideoModel.engineLabel : checkpoint,
             aspectRatio,
             resolution,
             errorMessage: message,
@@ -766,6 +918,35 @@ export default function GeneratorStudio({
       {/* Decorative Glow */}
       <div className="absolute top-0 right-0 w-80 h-80 bg-gradient-to-b from-[#e23be2]/10 to-transparent rounded-full blur-3xl pointer-events-none" />
 
+      {/* Embedded Quick-Launch Prompt Templates & Agent Workflows Library */}
+      {(studioView === 'image' || studioView === 'video' || studioView === 'flick') && (
+        <StudioTemplatesPanel
+          onApplyTemplate={(tpl) => {
+            handleSelectMode(tpl.mode);
+            setPrompt(tpl.prompt);
+            setNegativePrompt(tpl.negativePrompt);
+            setAspectRatio(tpl.aspectRatio);
+            if (tpl.mode === 'video') {
+              const matchModel = DIRECTOR_VIDEO_MODELS.find((m) => m.id === tpl.recommendedModelId);
+              if (matchModel) setVideoModelId(matchModel.id);
+            }
+            setIsBatchMode(false);
+          }}
+          onApplyWorkflow={(wf) => {
+            handleSelectMode(wf.mode);
+            setPrompt(wf.starterPrompt);
+            setNegativePrompt(wf.negativePrompt);
+            setAspectRatio(wf.aspectRatio);
+            setVideoDuration(wf.duration);
+            if (wf.mode === 'video') {
+              const matchModel = DIRECTOR_VIDEO_MODELS.find((m) => m.id === wf.recommendedModelId);
+              if (matchModel) setVideoModelId(matchModel.id);
+            }
+            setIsBatchMode(false);
+          }}
+        />
+      )}
+
       {/* Header */}
       <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 mb-6 pb-4 border-b border-[#262636]">
         <div className="flex items-center gap-3">
@@ -774,16 +955,30 @@ export default function GeneratorStudio({
           </div>
           <div>
             <h2 className="text-xl font-bold text-white tracking-tight flex flex-wrap items-center gap-2">
-              <span>{mode === 'video' ? 'Open-Source Video Generator' : 'AI Generation Studio'}</span>
+              <span>
+                {mode === 'video'
+                  ? isCs
+                    ? 'Open-Source Video Generátor'
+                    : 'Open-Source Video Generator'
+                  : isCs
+                  ? 'AI Generační Studio'
+                  : 'AI Generation Studio'}
+              </span>
               <span className="text-xs px-2 py-0.5 rounded bg-[#171724] text-[#e23be2] border border-[#262636] font-mono font-bold">
                 {mode === 'video' ? `${selectedVideoModel.name} · Free` : 'Open Diffusion · Free'}
               </span>
             </h2>
             <p className="text-xs text-[#9a9ab0]">
               {isBatchMode
-                ? 'Queue up to 4 parallel prompts with custom seed variations and cinematic AI expansion.'
+                ? isCs
+                  ? 'Fronta až 4 paralelních promptů s vlastními seed variacemi.'
+                  : 'Queue up to 4 parallel prompts with custom seed variations and cinematic AI expansion.'
                 : mode === 'video'
-                ? '100% free open-source video diffusion (Wan 2.2, LTX-2.5, Hunyuan, CogVideoX, Mochi, SkyReels) with Text & Image-to-Video.'
+                ? isCs
+                  ? 'Zero-key open-weight video pipeline s HF klipy, interpolací, audiem a MP4/WebM exportem.'
+                  : '100% free open-source video diffusion with HF clips, interpolation, audio, and MP4/WebM export.'
+                : isCs
+                ? 'Vytvářejte obrázky, videa a smyčky se šablonami, ComfyUI i lokálním ukládáním do Galerie.'
                 : 'Create high-resolution photos, videos, and looping flicks with free AI prompt expansion.'}
             </p>
           </div>
@@ -812,48 +1007,62 @@ export default function GeneratorStudio({
           )}
 
           {/* Single vs Batch Mode Switcher */}
-          <div className="flex items-center p-1 rounded-xl bg-[#171724] border border-[#262636]">
-            <button
-              type="button"
-              onClick={() => setIsBatchMode(false)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                !isBatchMode
-                  ? 'bg-[#26263a] text-white shadow-sm'
-                  : 'text-[#9a9ab0] hover:text-white'
-              }`}
-            >
-              <Square className="w-3.5 h-3.5" />
-              <span>Single</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsBatchMode(true)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                isBatchMode
-                  ? 'bg-gradient-to-r from-[#e23be2] to-[#7b5cff] text-white shadow-sm'
-                  : 'text-[#9a9ab0] hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Batch (Up to 4)</span>
-            </button>
-          </div>
+          {(studioView === 'image' || studioView === 'video' || studioView === 'flick') && (
+            <div className="flex items-center p-1 rounded-xl bg-[#171724] border border-[#262636]">
+              <button
+                type="button"
+                onClick={() => setIsBatchMode(false)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  !isBatchMode
+                    ? 'bg-[#26263a] text-white shadow-sm'
+                    : 'text-[#9a9ab0] hover:text-white'
+                }`}
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Single</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsBatchMode(true)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  isBatchMode
+                    ? 'bg-gradient-to-r from-[#e23be2] to-[#7b5cff] text-white shadow-sm'
+                    : 'text-[#9a9ab0] hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Batch (4)</span>
+              </button>
+            </div>
+          )}
 
-          {/* Media mode switcher */}
-          <div className="flex items-center p-1 rounded-xl bg-[#171724] border border-[#262636]">
-            {[
-              { id: 'image', label: 'Image', icon: ImageIcon },
-              { id: 'video', label: 'Open Video', icon: Video },
-              { id: 'flick', label: 'Flick', icon: Film },
-            ].map((m) => {
+          {/* Unified OpenGen-style Workspace Mode Switcher */}
+          <div className="flex items-center p-1 rounded-xl bg-[#171724] border border-[#262636] overflow-x-auto max-w-full">
+            {(
+              [
+                { id: 'image', label: isCs ? 'Obraz' : 'Image', icon: ImageIcon, isMedia: true },
+                { id: 'video', label: isCs ? 'Video' : 'Open Video', icon: Video, isMedia: true },
+                { id: 'ship', label: 'VideoGen Ship', icon: Rocket, isMedia: false },
+                { id: 'flick', label: 'Flick', icon: Film, isMedia: true },
+                { id: 'audio', label: isCs ? 'Audio & SFX' : 'Audio & SFX', icon: Music, isMedia: false },
+                { id: 'compare', label: isCs ? 'Arena 2×' : 'Compare', icon: GitCompare, isMedia: false },
+                { id: 'assets', label: isCs ? 'Assety' : 'Assets', icon: FolderOpen, isMedia: false },
+              ] as const
+            ).map((m) => {
               const Icon = m.icon;
-              const isActive = mode === m.id;
+              const isActive = studioView === m.id;
               return (
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => handleSelectMode(m.id as MediaType)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  onClick={() => {
+                    if (m.isMedia) {
+                      handleSelectMode(m.id as MediaType);
+                    } else {
+                      setStudioView(m.id);
+                    }
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-gradient-to-r from-[#e23be2] to-[#7b5cff] text-white shadow-sm'
                       : 'text-[#9a9ab0] hover:text-white'
@@ -868,6 +1077,48 @@ export default function GeneratorStudio({
         </div>
       </div>
 
+      {studioView === 'ship' ? (
+        <VideoGenShipPanel
+          defaultPrompt={prompt}
+          aspectRatio={aspectRatio}
+          galleryAssets={galleryAssets}
+          onPublishMaster={(item) => onGenerationComplete(item)}
+        />
+      ) : studioView === 'audio' ? (
+        <StudioAudioPanel />
+      ) : studioView === 'compare' ? (
+        <StudioComparePanel
+          defaultPrompt={prompt}
+          aspectRatio={aspectRatio}
+          onUseWinnerAsStartFrame={(imageUrl, nextPrompt) => {
+            setI2vReferenceUrl(imageUrl);
+            if (nextPrompt.trim()) setPrompt(nextPrompt.trim());
+            handleSelectMode('video');
+            setIsBatchMode(false);
+          }}
+        />
+      ) : studioView === 'assets' ? (
+        <StudioAssetTray
+          assets={galleryAssets}
+          onPickStartFrame={(imageUrl) => {
+            setI2vReferenceUrl(imageUrl);
+            handleSelectMode('video');
+            setIsBatchMode(false);
+          }}
+          onPickEndFrame={(imageUrl) => {
+            setI2vEndReferenceUrl(imageUrl);
+            handleSelectMode('video');
+            setIsBatchMode(false);
+          }}
+          onLoadPrompt={(item) => {
+            setPrompt(item.prompt);
+            if (item.negativePrompt) setNegativePrompt(item.negativePrompt);
+            if (item.aspectRatio) setAspectRatio(item.aspectRatio);
+            handleSelectMode(item.mediaType);
+            setIsBatchMode(false);
+          }}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Form Controls (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
@@ -1167,35 +1418,35 @@ export default function GeneratorStudio({
           {/* Video Specific Controls: Open-Source Engine, I2V Reference Frame, Duration, Aspect Ratio, Style & Motion */}
           {mode === 'video' ? (
             <div className="space-y-3.5 pt-1">
+              <div>
+                <label className="text-xs font-bold text-white mb-1.5 flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-[#e23be2]" />
+                  <span>{isCs ? 'Open-Source Video Model' : 'Open-Source Video Model'}</span>
+                </label>
+                <select
+                  value={videoModelId}
+                  onChange={(e) => {
+                    const nextId = e.target.value as DirectorVideoModelId;
+                    setVideoModelId(nextId);
+                    const spec = DIRECTOR_VIDEO_MODELS.find((m) => m.id === nextId);
+                    if (spec) setCheckpoint(spec.engineLabel);
+                  }}
+                  suppressHydrationWarning
+                  className="w-full p-2.5 rounded-xl bg-[#171724] border border-[#262636] text-xs font-semibold text-white focus:outline-none focus:border-[#e23be2] cursor-pointer"
+                >
+                  {DIRECTOR_VIDEO_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} — {m.engineLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="text-xs font-bold text-white mb-1.5 flex items-center gap-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-[#e23be2]" />
-                    <span>Open-Source Video Model</span>
-                  </label>
-                  <select
-                    value={videoModelId}
-                    onChange={(e) => {
-                      const nextId = e.target.value as DirectorVideoModelId;
-                      setVideoModelId(nextId);
-                      const spec = DIRECTOR_VIDEO_MODELS.find((m) => m.id === nextId);
-                      if (spec) setCheckpoint(spec.engineLabel);
-                    }}
-                    suppressHydrationWarning
-                    className="w-full p-2.5 rounded-xl bg-[#171724] border border-[#262636] text-xs font-semibold text-white focus:outline-none focus:border-[#e23be2] cursor-pointer"
-                  >
-                    {DIRECTOR_VIDEO_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} — {m.engineLabel}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-white mb-1.5 flex items-center gap-1.5">
                     <ImageIcon className="w-3.5 h-3.5 text-[#7b5cff]" />
-                    <span>Image-to-Video (I2V Start Frame)</span>
+                    <span>{isCs ? 'I2V Start Frame' : 'I2V Start Frame'}</span>
                   </label>
                   <input
                     ref={i2vInputRef}
@@ -1213,12 +1464,14 @@ export default function GeneratorStudio({
                           alt="I2V start frame"
                           className="w-8 h-8 rounded-lg object-cover shrink-0"
                         />
-                        <span className="text-xs text-white truncate">I2V Reference Locked</span>
+                        <span className="text-xs text-white truncate">
+                          {isCs ? 'Start snímek zamčen' : 'Start Frame Locked'}
+                        </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setI2vReferenceUrl('')}
-                        aria-label="Clear I2V reference image"
+                        aria-label="Clear I2V start frame image"
                         className="p-1.5 rounded-lg hover:bg-[#262636] text-[#9a9ab0] hover:text-white cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -1228,10 +1481,56 @@ export default function GeneratorStudio({
                     <button
                       type="button"
                       onClick={() => i2vInputRef.current?.click()}
-                      className="w-full p-2.5 rounded-xl bg-[#171724] hover:bg-[#1e1e2f] border border-dashed border-[#34344c] hover:border-[#e23be2] text-xs font-semibold text-[#c6c6d8] hover:text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full p-2.5 rounded-xl bg-[#171724] hover:bg-[#1e1e2f] border border-dashed border-[#34344c] hover:border-[#e23be2] text-xs font-semibold text-[#c6c6d8] hover:text-white flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Upload className="w-3.5 h-3.5 text-[#e23be2]" />
-                      <span>Upload Start Frame (Optional)</span>
+                      <span>{isCs ? 'Nahrát Start Frame' : 'Upload Start Frame'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-white mb-1.5 flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#e23be2]" />
+                    <span>{isCs ? 'I2V End Frame (volitelné)' : 'I2V End Frame (Optional)'}</span>
+                  </label>
+                  <input
+                    ref={i2vEndInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleI2vEndUpload}
+                    className="hidden"
+                  />
+                  {i2vEndReferenceUrl ? (
+                    <div className="flex items-center justify-between gap-2 p-1.5 rounded-xl bg-[#171724] border border-[#7b5cff]/50">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={i2vEndReferenceUrl}
+                          alt="I2V end frame"
+                          className="w-8 h-8 rounded-lg object-cover shrink-0"
+                        />
+                        <span className="text-xs text-white truncate">
+                          {isCs ? 'End snímek zamčen' : 'End Frame Locked'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setI2vEndReferenceUrl('')}
+                        aria-label="Clear I2V end frame image"
+                        className="p-1.5 rounded-lg hover:bg-[#262636] text-[#9a9ab0] hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => i2vEndInputRef.current?.click()}
+                      className="w-full p-2.5 rounded-xl bg-[#171724] hover:bg-[#1e1e2f] border border-dashed border-[#34344c] hover:border-[#7b5cff] text-xs font-semibold text-[#c6c6d8] hover:text-white flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#7b5cff]" />
+                      <span>{isCs ? 'Nahrát End Frame' : 'Upload End Frame'}</span>
                     </button>
                   )}
                 </div>
@@ -1331,6 +1630,138 @@ export default function GeneratorStudio({
                   </select>
                 </div>
               </div>
+
+              {/* Unified Interpolation, Audio, Export Format & HF Space Controls */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-[#222234]">
+                <div>
+                  <label className="text-xs font-bold text-white mb-1.5 block">
+                    {isCs ? 'Interpolace snímků' : 'Frame Interpolation'}
+                  </label>
+                  <select
+                    value={interpolationMode}
+                    onChange={(e) => setInterpolationMode(e.target.value as InterpolationMode)}
+                    className="w-full p-2.5 rounded-xl bg-[#171724] border border-[#262636] text-xs font-semibold text-white"
+                  >
+                    <option value="smooth-morph">Smooth morph (optical ease)</option>
+                    <option value="directional-blend">Directional blend wipe</option>
+                    <option value="ken-burns">Ken Burns cut + dissolve</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-white mb-1.5 block">
+                    {isCs ? 'Výstupní formát' : 'Export Container'}
+                  </label>
+                  <select
+                    value={exportFormat}
+                    onChange={(e) => setExportFormat(e.target.value as VideoExportFormat)}
+                    className="w-full p-2.5 rounded-xl bg-[#171724] border border-[#262636] text-xs font-semibold text-white"
+                  >
+                    {supportedFormats.map((fmt) => (
+                      <option key={fmt.id} value={fmt.id}>
+                        {fmt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-xs text-[#e4e4ef] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tryHfGradio}
+                    onChange={(e) => setTryHfGradio(e.target.checked)}
+                    className="accent-[#e23be2]"
+                  />
+                  <span>
+                    {isCs
+                      ? 'Nejdřív zkusit reálný klip z HF Space'
+                      : 'Try HF Gradio Space for real clip first'}
+                  </span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-2 text-xs text-[#e4e4ef] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeAudio}
+                      onChange={(e) => setIncludeAudio(e.target.checked)}
+                      className="accent-[#7b5cff]"
+                    />
+                    <span>{isCs ? 'Ambientní zvuk' : 'Audio track'}</span>
+                  </label>
+                  {includeAudio && (
+                    <select
+                      value={audioMood}
+                      onChange={(e) => setAudioMood(e.target.value as 'ambient' | 'warm' | 'pulse')}
+                      className="px-2 py-1 rounded-lg bg-[#171724] border border-[#262636] text-[11px] text-white"
+                    >
+                      <option value="ambient">Ambient</option>
+                      <option value="warm">Warm</option>
+                      <option value="pulse">Pulse</option>
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              {/* Advanced Shot Controls + Adaptive Support inside Video Mode */}
+              <div className="rounded-xl bg-[#101018] border border-[#262636] p-3 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-[#9a9ab0]">
+                      <span>{isCs ? 'Rychlost videa' : 'Playback Speed'}</span>
+                      <span className="font-mono tabular-nums text-white">{speedMultiplier.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={1.75}
+                      step={0.05}
+                      value={speedMultiplier}
+                      onChange={(e) => setSpeedMultiplier(Number(e.target.value))}
+                      className="w-full accent-[#e23be2]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-[#9a9ab0]">
+                      <span>{isCs ? 'Intenzita pohybu kamery' : 'Motion Intensity'}</span>
+                      <span className="font-mono tabular-nums text-white">{Math.round(motionIntensity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={1.5}
+                      step={0.05}
+                      value={motionIntensity}
+                      onChange={(e) => setMotionIntensity(Number(e.target.value))}
+                      className="w-full accent-[#7b5cff]"
+                    />
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={captionText}
+                  onChange={(e) => setCaptionText(e.target.value)}
+                  placeholder={isCs ? 'Volitelný titulek přímo do videa…' : 'Optional baked-in subtitle / caption…'}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#171724] border border-[#262636] text-xs text-white placeholder-[#9a9ab0]/60 focus:outline-none focus:border-[#e23be2]"
+                />
+              </div>
+
+              <AdaptiveSupportPanel
+                prompt={prompt}
+                activeProfile={adaptiveProfile}
+                compact
+                onApplyProfile={(spec) => {
+                  setAdaptiveProfile(spec.id);
+                  setExportFormat(spec.exportFormat);
+                }}
+                onApplyModel={(modelId) => {
+                  setVideoModelId(modelId);
+                  const found = DIRECTOR_VIDEO_MODELS.find((m) => m.id === modelId);
+                  if (found) setCheckpoint(found.engineLabel);
+                }}
+              />
             </div>
           ) : (
             <>
@@ -1752,11 +2183,13 @@ export default function GeneratorStudio({
 
                       <a
                         href={generatedPreview.videoUrl}
-                        download={`open-video-${generatedPreview.id}.webm`}
+                        download={`aethercut-video-${generatedPreview.id}.${detectVideoExtension(generatedPreview.videoUrl)}`}
                         className="px-2.5 py-1.5 rounded-lg bg-[#e23be2] hover:bg-[#e23be2]/80 text-white text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Download WebM</span>
+                        <span>
+                          {isCs ? 'Stáhnout' : 'Download'} {detectVideoExtension(generatedPreview.videoUrl).toUpperCase()}
+                        </span>
                       </a>
                     </div>
                   </div>
@@ -1823,6 +2256,7 @@ export default function GeneratorStudio({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

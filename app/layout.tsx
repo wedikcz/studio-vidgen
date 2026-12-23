@@ -15,20 +15,20 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'PornWorks AI — AI Video Director & Media Studio',
+  title: 'AetherCut Studio — AI Video Director & Open-Weight Media Studio',
   description:
-    'Split-screen AI Video Director workspace with conversational storyboard scripting, Wan 2.2 / LTX-2.5 / MiniMax-H3 scene synthesis, and multi-track timeline playback.',
+    'Zero-API-key AI Video Director & Media Studio with open-weight models, Hugging Face Spaces, ComfyUI/Ollama integration, MCP Registry, and MP4/WebM export.',
   openGraph: {
-    title: 'PornWorks AI — AI Video Director & Media Studio',
+    title: 'AetherCut Studio — AI Video Director & Open-Weight Media Studio',
     description:
-      'Conversational AI Video Director with script breakdown, storyboard scenes, and timeline player.',
+      'Conversational AI Video Director, Free Video Lab, MCP Tool Registry, and self-hosted Ollama/ComfyUI support.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'PornWorks AI — AI Video Director & Media Studio',
+    title: 'AetherCut Studio — AI Video Director & Open-Weight Media Studio',
     description:
-      'Conversational AI Video Director with script breakdown, storyboard scenes, and timeline player.',
+      'Conversational AI Video Director, Free Video Lab, MCP Tool Registry, and self-hosted Ollama/ComfyUI support.',
   },
 };
 

@@ -1,66 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenAI } from '@google/genai';
-
-function sanitizePrompt(raw: string): string {
-  return raw
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 380);
-}
-
-async function fetchFreeDiffusionKeyframe(
-  prompt: string,
-  width: number,
-  height: number,
-  seed: number,
-  model: 'flux' | 'turbo' = 'flux'
-): Promise<string | null> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 14000);
-
-  try {
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      prompt
-    )}?width=${width}&height=${height}&seed=${seed}&model=${model}&nologo=true&safe=false`;
-
-    const res = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-      headers: {
-        Accept: 'image/*',
-      },
-    });
-
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') || 'image/jpeg';
-    if (!contentType.startsWith('image/')) return null;
-
-    const arrayBuffer = await res.arrayBuffer();
-    if (arrayBuffer.byteLength < 1000) return null;
-
-    const base64 = Buffer.from(arrayBuffer).toString('base64');
-    return `data:${contentType};base64,${base64}`;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+import {
+  cleanDiffusionPrompt,
+  fetchPollinationsImageWithFallback,
+  selectModelFallbackChain,
+} from '@/lib/pollinations';
+import { findOpenWeightModel } from '@/lib/openWeightModels';
+import { generateImageViaComfyUi, getBiFrostSnapshot, recordBiFrostEvent } from '@/lib/providerAdapter';
 
 export async function POST(req: NextRequest) {
+  const routeStart = Date.now();
   try {
     const body = await req.json();
     const {
       prompt = '',
+      negativePrompt = '',
       aspectRatio = '16:9',
-      duration = '10s',
+      duration = '5s',
       style = 'Cinematic Cinema',
       cameraMotion = 'Dynamic Push-In',
+      lutPreset = 'clean-natural',
       resolution = '720p',
       modelId = 'wan-2.2',
       seed,
       referenceImageUrl = '',
-      usePaidVeo = false,
+      endReferenceImageUrl = '',
     } = body;
 
     if (!String(prompt).trim()) {
@@ -77,90 +40,151 @@ export async function POST(req: NextRequest) {
         ? Math.floor(seed)
         : Math.floor(100000 + Math.random() * 899999);
 
-    const combinedPrompt = `${sanitizePrompt(prompt)}, ${style} style, ${cameraMotion} camera movement, high visual fidelity, seamless temporal coherence`;
+    const modelSpec = findOpenWeightModel(String(modelId), 'video');
+    const sanitizedPrompt = cleanDiffusionPrompt(String(prompt), 360);
+    const negCue = negativePrompt ? `, avoid ${cleanDiffusionPrompt(String(negativePrompt), 100)}` : '';
+    const combinedPrompt = `${sanitizedPrompt}, ${style} style, ${cameraMotion} camera movement, high visual fidelity, seamless temporal coherence${negCue}`;
 
-    // Optional paid Veo branch ONLY if explicitly requested and API key is configured
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (usePaidVeo === true && apiKey) {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+    // Pure Zero-API-Key Open-Weight Keyframe-to-Video Pipeline
+    const width = validAspectRatio === '9:16' ? 540 : 960;
+    const height = validAspectRatio === '9:16' ? 960 : 540;
+    const modelChain = selectModelFallbackChain({ modelId: modelSpec.id });
 
-      try {
-        const operation = await ai.models.generateVideos({
-          model: 'veo-3.1-fast-generate-preview',
-          prompt: combinedPrompt,
-          config: {
-            numberOfVideos: 1,
-            resolution: validResolution,
-            aspectRatio: validAspectRatio,
-          },
-        });
-
-        return NextResponse.json({
-          operationName: operation.name,
-          simulated: false,
-          engine: 'veo-3',
-          modelId,
-          prompt: combinedPrompt,
-          aspectRatio: validAspectRatio,
-          duration,
-          style,
-          cameraMotion,
-          resolution: validResolution,
-        });
-      } catch (veoErr) {
-        console.warn('Veo fallback to free open-source keyframe pipeline:', veoErr);
-      }
-    }
-
-    // 100% Free Open-Source Keyframe-to-Video Diffusion Pipeline (Flux / Turbo)
-    const width = validAspectRatio === '9:16' ? 480 : 832;
-    const height = validAspectRatio === '9:16' ? 832 : 480;
-    const diffusionModel: 'flux' | 'turbo' = modelId === 'ltx-2.5' ? 'turbo' : 'flux';
-
-    const startPrompt = `${sanitizePrompt(prompt)}, ${style}, opening cinema frame, crisp lighting, 35mm depth of field, 8k`;
-    const endPrompt = `${sanitizePrompt(prompt)}, ${style}, ${cameraMotion} motion climax frame, dynamic angle progression, atmospheric rim light, 8k`;
+    const startPrompt = cleanDiffusionPrompt(
+      `${sanitizedPrompt}, ${style}, opening cinema frame, crisp lighting, 35mm depth of field, ultra sharp, 8k`,
+      460
+    );
+    const endPrompt = cleanDiffusionPrompt(
+      `${sanitizedPrompt}, ${style}, ${cameraMotion} motion climax frame, dynamic angle progression, atmospheric rim light, 8k`,
+      460
+    );
 
     const hasUserI2vFrame =
       typeof referenceImageUrl === 'string' && referenceImageUrl.startsWith('data:image/');
+    const hasUserEndI2vFrame =
+      typeof endReferenceImageUrl === 'string' && endReferenceImageUrl.startsWith('data:image/');
+    const comfyConfigured = Boolean(getBiFrostSnapshot().config.comfyUiBaseUrl);
 
-    const [fetchedStart, fetchedEnd] = await Promise.all([
+    const resolveKeyframe = async (framePrompt: string, frameSeed: number) => {
+      if (comfyConfigured) {
+        const comfy = await generateImageViaComfyUi({
+          prompt: framePrompt,
+          negativePrompt: String(negativePrompt || ''),
+          width,
+          height,
+          seed: frameSeed,
+          timeoutMs: 11000,
+        });
+        if (comfy.ok) {
+          return {
+            imageUrl: comfy.imageUrl,
+            modelUsed: 'comfyui-workflow',
+            attempts: 1,
+            fallbackUsed: false,
+            provider: comfy.provider,
+            byteLength: comfy.imageUrl.length,
+          };
+        }
+      }
+      return fetchPollinationsImageWithFallback({
+        prompt: framePrompt,
+        width,
+        height,
+        seed: frameSeed,
+        models: modelChain,
+        timeoutMs: 12000,
+      });
+    };
+
+    const [startOutcome, endOutcome] = await Promise.all([
       hasUserI2vFrame
-        ? Promise.resolve(referenceImageUrl)
-        : fetchFreeDiffusionKeyframe(startPrompt, width, height, numericSeed, diffusionModel),
-      fetchFreeDiffusionKeyframe(endPrompt, width, height, numericSeed + 37, diffusionModel),
+        ? Promise.resolve({
+            imageUrl: referenceImageUrl as string,
+            modelUsed: 'user-i2v',
+            attempts: 1,
+            fallbackUsed: false,
+            provider: 'Reference Image (I2V)',
+            byteLength: referenceImageUrl.length,
+          })
+        : resolveKeyframe(startPrompt, numericSeed),
+      hasUserEndI2vFrame
+        ? Promise.resolve({
+            imageUrl: endReferenceImageUrl as string,
+            modelUsed: 'user-i2v-end',
+            attempts: 1,
+            fallbackUsed: false,
+            provider: 'End Frame Reference (I2V)',
+            byteLength: endReferenceImageUrl.length,
+          })
+        : resolveKeyframe(endPrompt, numericSeed + 37),
     ]);
 
-    const keyframes = [fetchedStart, fetchedEnd].filter(
-      (frame): frame is string => Boolean(frame)
-    );
+    const rawKeyframes: string[] = [];
+    if (startOutcome.imageUrl) rawKeyframes.push(startOutcome.imageUrl);
+    if (endOutcome.imageUrl) rawKeyframes.push(endOutcome.imageUrl);
 
-    const opId = `opensource/${modelId}/${Date.now()}_${numericSeed}`;
+    const partialFallback = rawKeyframes.length === 1;
+    const keyframes = partialFallback ? [rawKeyframes[0], rawKeyframes[0]] : rawKeyframes;
+
+    const warnings: string[] = [];
+    if (!startOutcome.imageUrl && 'lastError' in startOutcome) {
+      warnings.push(`Start frame: ${startOutcome.lastError}`);
+    }
+    if (!endOutcome.imageUrl && 'lastError' in endOutcome) {
+      warnings.push(`End frame: ${endOutcome.lastError}`);
+    }
+
+    const totalAttempts = startOutcome.attempts + endOutcome.attempts;
+    const fallbackUsed =
+      partialFallback ||
+      (startOutcome.imageUrl ? startOutcome.fallbackUsed : true) ||
+      (endOutcome.imageUrl ? endOutcome.fallbackUsed : true);
+
+    const providerLabel = startOutcome.imageUrl
+      ? `${modelSpec.name} · ${startOutcome.provider}`
+      : endOutcome.imageUrl
+      ? `${modelSpec.name} · ${endOutcome.provider}`
+      : `${modelSpec.name} · Local Motion Synthesizer (Fallback)`;
+
+    const opId = `opensource/${modelSpec.id}/${Date.now()}_${numericSeed}`;
+    recordBiFrostEvent({
+      backend: rawKeyframes.length > 0 ? 'zero-key-cloud' : 'local-fallback',
+      provider: providerLabel,
+      model: modelSpec.id,
+      latencyMs: Date.now() - routeStart,
+      status: rawKeyframes.length === 2 ? 'ok' : 'fallback',
+      detail: `Video keyframes: ${rawKeyframes.length}/2 (${validAspectRatio}, ${duration})`,
+    });
 
     return NextResponse.json({
       operationName: opId,
-      simulated: keyframes.length === 0,
-      engine: 'open-source-diffusion',
-      modelId,
+      simulated: rawKeyframes.length === 0,
+      zeroKey: true,
+      engine: 'open-weight-zero-key',
+      hfRepo: modelSpec.hfRepo,
+      hfSpace: modelSpec.hfSpace,
+      provider: providerLabel,
+      modelId: modelSpec.id,
       keyframes,
       startKeyframeUrl: keyframes[0] || '',
       endKeyframeUrl: keyframes[1] || '',
+      attempts: totalAttempts,
+      fallbackUsed,
+      warning: warnings.length > 0 ? warnings.join(' | ') : undefined,
       prompt: combinedPrompt,
+      negativePrompt: String(negativePrompt || '').slice(0, 200),
       aspectRatio: validAspectRatio,
       duration,
       style,
       cameraMotion,
+      lutPreset: String(lutPreset || 'clean-natural'),
       resolution: validResolution,
       message:
-        keyframes.length > 0
-          ? `Synthesized ${keyframes.length} free AI diffusion keyframe(s) for ${modelId}.`
-          : 'Upstream keyframe endpoint timed out; using high-fps local motion synthesizer.',
+        rawKeyframes.length === 2
+          ? `Synthesized 2 zero-key AI diffusion keyframes for ${modelSpec.name}.`
+          : rawKeyframes.length === 1
+          ? `Synthesized 1 AI keyframe for ${modelSpec.name} (applied motion continuation).`
+          : 'Upstream keyframe providers timed out; using high-fps local motion synthesizer.',
     });
   } catch (error: unknown) {
     console.error('Video generation API error:', error);

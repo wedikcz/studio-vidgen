@@ -45,15 +45,25 @@ import {
 } from '@/lib/directorTypes';
 import { CAMERA_MOTIONS, GRADIENTS } from '@/lib/data';
 import {
-  createSyntheticVideoBlob,
-  createMasterTimelineVideoBlob,
+  createSyntheticVideoResult,
+  createMasterTimelineVideoResult,
+  detectVideoExtension,
 } from '@/lib/videoSynth';
 import { createAmbientSoundtrackDataUrl } from '@/lib/audioSynth';
 import { MediaItem } from '@/lib/types';
+import { useTranslations } from '@/lib/i18n';
+import { useOpenWeightPreferences } from '@/lib/openWeightModels';
+import DirectorProjectSwitcher from './DirectorProjectSwitcher';
 
 interface DirectorWorkspaceProps {
   project: DirectorScriptProject;
+  projects: DirectorScriptProject[];
+  activeProjectId: string;
   onProjectChange: (next: DirectorScriptProject) => void;
+  onSwitchProject: (projectId: string) => void;
+  onCreateProject: (title?: string) => void;
+  onDuplicateProject: (projectId: string) => void;
+  onDeleteProject: (projectId: string) => void;
   onPublishMedia: (item: MediaItem) => void;
   onOpenSuperpowers?: (tab?: SuperpowerTab) => void;
   onLogFailedGeneration?: (info: {
@@ -74,11 +84,19 @@ function formatTimecode(seconds: number): string {
 
 export default function DirectorWorkspace({
   project,
+  projects,
+  activeProjectId,
   onProjectChange,
+  onSwitchProject,
+  onCreateProject,
+  onDuplicateProject,
+  onDeleteProject,
   onPublishMedia,
   onOpenSuperpowers,
   onLogFailedGeneration,
 }: DirectorWorkspaceProps) {
+  const t = useTranslations();
+  const { prefs: openWeightPrefs } = useOpenWeightPreferences();
   const [activeSection, setActiveSection] = useState<'storyboard' | 'script'>('storyboard');
   const [activeSceneIndex, setActiveSceneIndex] = useState<number>(0);
   const [isTimelinePlaying, setIsTimelinePlaying] = useState<boolean>(false);
@@ -225,6 +243,8 @@ export default function DirectorWorkspace({
           text: scriptText,
           voiceName: scene.voiceName || 'Kore',
           style: 'Intimate cinematic film narrator',
+          audioModelId: openWeightPrefs.audioModelId,
+          hfSpacesEnabled: openWeightPrefs.hfSpacesEnabled,
         }),
       });
       const data = await res.json();
@@ -402,22 +422,38 @@ export default function DirectorWorkspace({
           const genData = await genRes.json();
           if (Array.isArray(genData.keyframes) && genData.keyframes.length > 0) {
             keyframes = genData.keyframes;
+            if (genData.provider) {
+              setRenderStatusText(
+                genData.fallbackUsed
+                  ? `${genData.provider} · encoding motion…`
+                  : `Frames via ${genData.provider} · encoding…`
+              );
+            }
+          } else {
+            setRenderStatusText('Local motion synthesizer fallback · encoding…');
           }
         }
       } catch {
-        // Proceed with cached keyframes or procedural synth fallback
+        setRenderStatusText('Local motion synthesizer fallback · encoding…');
       }
 
-      const videoUrl = await createSyntheticVideoBlob(
+      const synth = await createSyntheticVideoResult(
         scene.visualPrompt,
         `${modelSpec.name} · ${scene.title}`,
         scene.cameraMotion,
         scene.durationSec,
         project.aspectRatio,
         scene.hue,
-        { engineLabel: modelSpec.name },
+        {
+          engineLabel: modelSpec.name,
+          interpolationMode: 'smooth-morph',
+          includeAudio: ambientScoreEnabled,
+          audioMood: 'ambient',
+          exportFormat: 'auto',
+        },
         keyframes
       );
+      const videoUrl = synth?.url || '';
 
       const updatedScenes = markRendering.map((s) =>
         s.id === scene.id
@@ -521,6 +557,7 @@ export default function DirectorWorkspace({
 
     setIsExportingScene(true);
     let downloadUrl = activeScene.videoUrl;
+    let downloadExt: 'mp4' | 'webm' = detectVideoExtension(activeScene.videoUrl);
     let shouldRevoke = false;
 
     try {
@@ -528,7 +565,7 @@ export default function DirectorWorkspace({
         const modelSpec =
           DIRECTOR_VIDEO_MODELS.find((m) => m.id === activeScene.modelId) ||
           DIRECTOR_VIDEO_MODELS[0];
-        const gradedBlobUrl = await createSyntheticVideoBlob(
+        const gradedResult = await createSyntheticVideoResult(
           activeScene.visualPrompt,
           `${modelSpec.name} · ${activeScene.title}`,
           activeScene.cameraMotion,
@@ -541,13 +578,18 @@ export default function DirectorWorkspace({
             overlayOpacity: gradeVisuals.overlayOpacity,
             vignetteOpacity: gradeVisuals.vignetteOpacity,
             engineLabel: modelSpec.name,
+            interpolationMode: 'smooth-morph',
+            includeAudio: ambientScoreEnabled,
+            audioMood: 'ambient',
+            exportFormat: 'auto',
           },
           [activeScene.keyframeUrl, activeScene.endKeyframeUrl].filter(
             (u): u is string => Boolean(u)
           )
         );
-        if (gradedBlobUrl) {
-          downloadUrl = gradedBlobUrl;
+        if (gradedResult?.url) {
+          downloadUrl = gradedResult.url;
+          downloadExt = gradedResult.extension;
           shouldRevoke = true;
         }
       }
@@ -557,7 +599,7 @@ export default function DirectorWorkspace({
       const slug = (project.title || 'director-project')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-');
-      a.download = `${slug}-scene-${activeScene.sceneNumber}.webm`;
+      a.download = `${slug}-scene-${activeScene.sceneNumber}.${downloadExt}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -572,10 +614,10 @@ export default function DirectorWorkspace({
   const handleExportMasterFilm = async () => {
     if (isExportingMaster || project.scenes.length === 0) return;
     setIsExportingMaster(true);
-    setRenderStatusText(`Stitching ${project.scenes.length} scenes into Master Film (.webm)…`);
+    setRenderStatusText(`Stitching ${project.scenes.length} scenes into Master Film (MP4/WebM)…`);
     let masterUrl = '';
     try {
-      masterUrl = await createMasterTimelineVideoBlob(
+      const masterResult = await createMasterTimelineVideoResult(
         project.scenes.map((s) => ({
           title: s.title,
           visualPrompt: s.visualPrompt,
@@ -587,23 +629,30 @@ export default function DirectorWorkspace({
           keyframes: [s.keyframeUrl, s.endKeyframeUrl].filter((u): u is string => Boolean(u)),
         })),
         project.aspectRatio,
-        isLutBypassed
-          ? undefined
-          : {
-              cssFilter: gradeVisuals.cssFilter,
-              overlayBackground: gradeVisuals.overlayBackground,
-              overlayOpacity: gradeVisuals.overlayOpacity,
-              vignetteOpacity: gradeVisuals.vignetteOpacity,
-            }
+        {
+          ...(isLutBypassed
+            ? {}
+            : {
+                cssFilter: gradeVisuals.cssFilter,
+                overlayBackground: gradeVisuals.overlayBackground,
+                overlayOpacity: gradeVisuals.overlayOpacity,
+                vignetteOpacity: gradeVisuals.vignetteOpacity,
+              }),
+          interpolationMode: 'smooth-morph',
+          includeAudio: ambientScoreEnabled,
+          audioMood: 'ambient',
+          exportFormat: 'auto',
+        }
       );
 
-      if (masterUrl) {
+      if (masterResult?.url) {
+        masterUrl = masterResult.url;
         const a = document.createElement('a');
         a.href = masterUrl;
         const slug = (project.title || 'director-master')
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-');
-        a.download = `${slug}-master-film.webm`;
+        a.download = `${slug}-master-film.${masterResult.extension}`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -707,7 +756,18 @@ export default function DirectorWorkspace({
       {/* Top Execution Workspace Header */}
       <div className="px-5 py-3 border-b border-[#1f1f2d] bg-[#111118] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <DirectorProjectSwitcher
+              projects={projects}
+              activeProjectId={activeProjectId}
+              onSwitchProject={onSwitchProject}
+              onCreateProject={onCreateProject}
+              onDuplicateProject={onDuplicateProject}
+              onDeleteProject={onDeleteProject}
+              onSaveProject={() =>
+                onProjectChange({ ...project, updatedAt: new Date().toISOString() })
+              }
+            />
             <input
               type="text"
               value={project.title}
@@ -720,24 +780,28 @@ export default function DirectorWorkspace({
               }
               aria-label="Project title"
               suppressHydrationWarning
-              className="text-sm sm:text-base font-bold text-white bg-transparent border border-transparent hover:border-[#2a2a3e] focus:border-[#e23be2]/60 focus:bg-[#0b0b10] rounded-md px-1.5 py-0.5 -ml-1.5 focus:outline-none truncate max-w-md w-full transition-colors"
+              className="text-sm sm:text-base font-bold text-white bg-transparent border border-transparent hover:border-[#2a2a3e] focus:border-[#e23be2]/60 focus:bg-[#0b0b10] rounded-md px-1.5 py-0.5 focus:outline-none truncate max-w-xs sm:max-w-sm flex-1 min-w-[140px] transition-colors"
             />
-            <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400/90 shrink-0">
+            <span className="hidden 2xl:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400/90 shrink-0">
               <Check className="w-3 h-3" />
-              <span>Auto-saved</span>
+              <span>{t.director.autoSaved}</span>
             </span>
           </div>
           <div className="text-xs text-[#9494a8] font-mono tabular-nums flex items-center gap-2 mt-0.5">
-            <span>{project.scenes.length} scenes</span>
+            <span>
+              {project.scenes.length} {t.director.scenes}
+            </span>
             <span aria-hidden="true">·</span>
-            <span>{totalDurationSec}s total</span>
+            <span>
+              {totalDurationSec}s {t.director.total}
+            </span>
             <span aria-hidden="true">·</span>
             <span>{project.aspectRatio}</span>
             <span aria-hidden="true">·</span>
             <span>{project.resolution}</span>
             <span aria-hidden="true">·</span>
             <span>
-              {readyCount}/{project.scenes.length} rendered
+              {readyCount}/{project.scenes.length} {t.director.rendered}
             </span>
           </div>
         </div>
@@ -808,12 +872,12 @@ export default function DirectorWorkspace({
             {isRenderingAll ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Rendering Timeline…</span>
+                <span>{t.director.renderingTimeline}</span>
               </>
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Render Timeline</span>
+                <span>{t.director.renderTimeline}</span>
               </>
             )}
           </button>

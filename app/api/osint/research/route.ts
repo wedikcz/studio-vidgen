@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callPollinationsJson, getGeminiClient, parseJsonObject } from '@/lib/geminiServer';
+import { callPollinationsJson } from '@/lib/geminiServer';
 import { DIRECTOR_VIDEO_MODELS, DirectorVideoModelId } from '@/lib/directorTypes';
 
 export interface OsintHubModel {
@@ -127,7 +127,7 @@ async function fetchLiveHuggingFaceModels(): Promise<{
         signal: controller.signal,
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'PornWorks-OpenVideo-OSINT/1.0',
+          'User-Agent': 'AetherCut-OpenVideo-OSINT/1.0',
         },
       }
     );
@@ -194,7 +194,7 @@ async function fetchWikipediaSummary(query: string): Promise<{
     )}&limit=1&format=json&origin=*`;
     const searchRes = await fetch(searchUrl, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'PornWorks-OpenVideo-OSINT/1.0' },
+      headers: { 'User-Agent': 'AetherCut-OpenVideo-OSINT/1.0' },
     });
     if (!searchRes.ok) return null;
     const searchJson = (await searchRes.json()) as [string, string[], string[], string[]];
@@ -207,7 +207,7 @@ async function fetchWikipediaSummary(query: string): Promise<{
       )}`,
       {
         signal: controller.signal,
-        headers: { 'User-Agent': 'PornWorks-OpenVideo-OSINT/1.0' },
+        headers: { 'User-Agent': 'AetherCut-OpenVideo-OSINT/1.0' },
       }
     );
     if (!summaryRes.ok) return null;
@@ -241,7 +241,7 @@ async function fetchWikimediaVisuals(query: string): Promise<OsintVisualReferenc
 
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'PornWorks-OpenVideo-OSINT/1.0' },
+      headers: { 'User-Agent': 'AetherCut-OpenVideo-OSINT/1.0' },
     });
     if (!res.ok) return [];
 
@@ -338,22 +338,7 @@ Return STRICT JSON with NO markdown:
         );
         providerUsed = 'Pollinations Free Open LLM + Public OSINT';
       } catch {
-        if (process.env.GEMINI_API_KEY) {
-          try {
-            const ai = getGeminiClient();
-            const res = await ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: synthesisPrompt,
-              config: { temperature: 0.55 },
-            });
-            if (res.text) {
-              parsed = parseJsonObject<Record<string, string>>(res.text);
-              providerUsed = 'Gemini 4 Hydrogen + Public OSINT';
-            }
-          } catch {
-            parsed = {};
-          }
-        }
+        parsed = {};
       }
 
       const cinematicPrompt =
