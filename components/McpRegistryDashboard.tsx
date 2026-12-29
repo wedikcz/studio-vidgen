@@ -99,7 +99,16 @@ interface SpaceHealthState {
   sdk?: string;
 }
 
+import { motion } from 'motion/react';
+import {
+  computeTabDirection,
+  type SlideDirection,
+  TAB_INDICATOR_SPRING,
+} from '@/lib/tabMotion';
+import AnimatedTabPanel from './AnimatedTabPanel';
+
 type DashboardTab = 'tools' | 'video-engines' | 'models' | 'providers' | 'workflows' | 'video-lab';
+const DASHBOARD_TABS: readonly DashboardTab[] = ['tools', 'video-engines', 'models', 'providers', 'workflows', 'video-lab'];
 
 interface McpRegistryDashboardProps {
   onOpenJwtAuth?: () => void;
@@ -144,6 +153,13 @@ export default function McpRegistryDashboard({
     }
   }, [formatsRaw]);
   const [activeTab, setActiveTab] = useState<DashboardTab>('tools');
+  const [tabDirection, setTabDirection] = useState<SlideDirection>(1);
+  const selectDashboardTab = (next: DashboardTab) => {
+    setActiveTab((prev) => {
+      setTabDirection(computeTabDirection(DASHBOARD_TABS, prev, next));
+      return next;
+    });
+  };
 
   // Hydration from /api/v10/mcp & /api/v10/bifrost
   const [tools, setTools] = useState<McpToolItem[]>([]);
@@ -890,11 +906,11 @@ export default function McpRegistryDashboard({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              onClick={() => selectDashboardTab(tab.id)}
+              className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'text-white border-[#e23be2]'
-                  : 'text-[#9494a8] border-transparent hover:text-white'
+                  ? 'text-white'
+                  : 'text-[#9494a8] hover:text-white'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -904,11 +920,19 @@ export default function McpRegistryDashboard({
                   {tab.count}
                 </span>
               )}
+              {active && (
+                <motion.span
+                  layoutId="mcpDashboardActiveTab"
+                  transition={TAB_INDICATOR_SPRING}
+                  className="absolute inset-x-0 bottom-0 h-0.5 bg-[#e23be2]"
+                />
+              )}
             </button>
           );
         })}
       </div>
 
+      <AnimatedTabPanel tabKey={activeTab} direction={tabDirection} distancePx={20}>
       {/* TAB 1: MCP Tools Registry */}
       {activeTab === 'tools' && (
         <div className="space-y-4">
@@ -1893,6 +1917,7 @@ export default function McpRegistryDashboard({
           </div>
         </div>
       )}
+      </AnimatedTabPanel>
     </div>
   );
 }

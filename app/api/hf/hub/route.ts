@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchLiveHfHub, pingHfSpace } from '@/lib/openWeightServer';
-import type { OpenWeightCategory } from '@/lib/openWeightModels';
+import type { OpenWeightCategory } from '@/lib/openWeightCatalog';
 
 const VALID_CATEGORIES: OpenWeightCategory[] = ['text', 'image', 'video', 'audio'];
 
@@ -27,10 +27,23 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = (await req.json()) as { action?: string; spaceId?: string };
-    if (body.action === 'ping' && body.spaceId) {
-      const status = await pingHfSpace(body.spaceId);
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as { action?: unknown; spaceId?: unknown };
+    const action = typeof body.action === 'string' ? body.action : '';
+    const spaceId = typeof body.spaceId === 'string' ? body.spaceId.trim() : '';
+
+    if (action === 'ping' && spaceId) {
+      const status = await pingHfSpace(spaceId);
       return NextResponse.json(status);
     }
 
@@ -41,7 +54,7 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'HF hub request failed.' },
-      { status: 500 }
+      { status: 400 }
     );
   }
 }

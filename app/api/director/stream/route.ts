@@ -201,38 +201,62 @@ function encodeSseEvent(event: string, data: unknown): Uint8Array {
 }
 
 export async function POST(req: NextRequest) {
-  let body: {
-    messages?: IncomingMessage[];
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return new Response(JSON.stringify({ error: 'Invalid JSON request body.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return new Response(JSON.stringify({ error: 'Request body must be a JSON object.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const body = rawBody as {
+    messages?: unknown[];
     currentProject?: DirectorScriptProject;
     textModelId?: string;
     preferredVideoModelId?: DirectorVideoModelId;
   };
 
-  try {
-    body = await req.json();
-  } catch {
-    return new Response(JSON.stringify({ error: 'Invalid JSON request body.' }), { status: 400 });
-  }
+  const messages: IncomingMessage[] = (Array.isArray(body.messages) ? body.messages : [])
+    .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && !Array.isArray(m)))
+    .map((m) => ({
+      role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+      content: typeof m.content === 'string' ? m.content.trim() : '',
+    }))
+    .filter((m) => m.content.length > 0);
 
-  const messages = Array.isArray(body.messages) ? body.messages : [];
   if (messages.length === 0) {
     return new Response(JSON.stringify({ error: 'At least one message is required.' }), {
       status: 400,
+      headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  const currentProject = body.currentProject;
+  const currentProject =
+    body.currentProject && typeof body.currentProject === 'object' && !Array.isArray(body.currentProject)
+      ? body.currentProject
+      : undefined;
   const preferredVideoModel: DirectorVideoModelId = VALID_MODELS.includes(
     body.preferredVideoModelId as DirectorVideoModelId
   )
     ? (body.preferredVideoModelId as DirectorVideoModelId)
     : currentProject?.selectedModelId || 'wan-2.2';
-  const modelChain = resolveTextModelChain(body.textModelId);
+  const modelChain = resolveTextModelChain(
+    typeof body.textModelId === 'string' ? body.textModelId : undefined
+  );
   const lastUserText =
     [...messages].reverse().find((m) => m.role === 'user')?.content || 'cinematic reel';
 
+  const safeScenes = Array.isArray(currentProject?.scenes) ? currentProject.scenes : [];
   const contextSummary = currentProject
-    ? `Current project: "${currentProject.title}" (${currentProject.aspectRatio}, ${currentProject.selectedModelId}). Scenes: ${currentProject.scenes
+    ? `Current project: "${currentProject.title}" (${currentProject.aspectRatio}, ${currentProject.selectedModelId}). Scenes: ${safeScenes
         .map((s) => `#${s.sceneNumber} ${s.title}`)
         .join(', ')}`
     : 'New project';

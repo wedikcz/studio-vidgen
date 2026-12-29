@@ -73,13 +73,21 @@ function sanitizeAnalysis(raw: Partial<VisionAnalysisPayload>): VisionAnalysisPa
 }
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const { imageDataUrl = '', referenceText = '', textModelId } = body as {
-      imageDataUrl?: string;
-      referenceText?: string;
-      textModelId?: string;
-    };
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
+    const imageDataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl : '';
+    const referenceText = typeof body.referenceText === 'string' ? body.referenceText : '';
+    const textModelId = typeof body.textModelId === 'string' ? body.textModelId : undefined;
 
     if (!imageDataUrl && !referenceText.trim()) {
       return NextResponse.json(

@@ -6,7 +6,7 @@ import {
   executeMcpTool,
 } from '@/lib/mcpGatewayServer';
 import { recordBiFrostEvent } from '@/lib/providerAdapter';
-import { OPEN_WEIGHT_MODELS } from '@/lib/openWeightModels';
+import { OPEN_WEIGHT_MODELS } from '@/lib/openWeightCatalog';
 import {
   CAMERA_MOTION_PRESETS,
   LUT_GRADE_PRESETS,
@@ -41,24 +41,31 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  let body: {
-    jsonrpc?: string;
-    id?: string | number | null;
-    method?: string;
-    params?: Record<string, unknown>;
-  };
-
+  let rawBody: unknown;
   try {
-    body = await req.json();
+    rawBody = await req.json();
   } catch {
     return NextResponse.json(
       { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
       { status: 400 }
     );
   }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+      { status: 400 }
+    );
+  }
+
+  const body = rawBody as {
+    jsonrpc?: string;
+    id?: string | number | null;
+    method?: string;
+    params?: Record<string, unknown>;
+  };
 
   const id = body.id ?? null;
-  const method = body.method || '';
+  const method = typeof body.method === 'string' ? body.method : '';
 
   if (method === 'initialize') {
     return NextResponse.json({

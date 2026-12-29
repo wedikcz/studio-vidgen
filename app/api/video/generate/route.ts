@@ -4,13 +4,23 @@ import {
   fetchPollinationsImageWithFallback,
   selectModelFallbackChain,
 } from '@/lib/pollinations';
-import { findOpenWeightModel } from '@/lib/openWeightModels';
+import { findOpenWeightModel } from '@/lib/openWeightCatalog';
 import { generateImageViaComfyUi, getBiFrostSnapshot, recordBiFrostEvent } from '@/lib/providerAdapter';
 
 export async function POST(req: NextRequest) {
   const routeStart = Date.now();
+  let rawBody: unknown;
   try {
-    const body = await req.json();
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
     const {
       prompt = '',
       negativePrompt = '',

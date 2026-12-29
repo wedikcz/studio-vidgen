@@ -14,21 +14,25 @@ Transform short keywords into a vivid cinematic prompt (< 80 words) including su
 Return strictly valid JSON with keys: enhancedPrompt (string), negativePrompt (string), suggestedTags (string[]), lightingStyle (string), cameraShot (string).`;
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const {
-      prompt = '',
-      mode = 'image',
-      tags = [],
-      checkpoint = '',
-      textModelId,
-    } = body as {
-      prompt?: string;
-      mode?: string;
-      tags?: string[];
-      checkpoint?: string;
-      textModelId?: string;
-    };
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
+    const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const mode = typeof body.mode === 'string' ? body.mode : 'image';
+    const tags = Array.isArray(body.tags)
+      ? body.tags.filter((t): t is string => typeof t === 'string')
+      : [];
+    const checkpoint = typeof body.checkpoint === 'string' ? body.checkpoint : '';
+    const textModelId = typeof body.textModelId === 'string' ? body.textModelId : undefined;
 
     if (!prompt.trim()) {
       return NextResponse.json({ error: 'Prompt is required' }, { status: 400 });

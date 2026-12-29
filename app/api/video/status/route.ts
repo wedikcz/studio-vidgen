@@ -1,30 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const { operationName } = body as { operationName?: string };
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
 
-    if (!operationName) {
-      return NextResponse.json(
-        { error: 'Operation name is required for status check.' },
-        { status: 400 }
-      );
-    }
+  const body = rawBody as { operationName?: unknown };
+  const operationName = typeof body.operationName === 'string' ? body.operationName.trim() : '';
 
-    return NextResponse.json({
-      done: true,
-      zeroKey: true,
-      simulated: operationName.includes('sim_'),
-      engine: 'open-weight-zero-key',
-    });
-  } catch (error: unknown) {
+  if (!operationName) {
     return NextResponse.json(
-      {
-        error: 'Failed to check video generation status',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      },
-      { status: 500 }
+      { error: 'Operation name is required for status check.' },
+      { status: 400 }
     );
   }
+
+  return NextResponse.json({
+    done: true,
+    zeroKey: true,
+    simulated: operationName.includes('sim_'),
+    engine: 'open-weight-zero-key',
+  });
 }

@@ -33,6 +33,13 @@ import {
   BackendSettingsPanel,
 } from '@/components/GatewayPanels';
 import { useTranslations } from '@/lib/i18n';
+import { motion } from 'motion/react';
+import {
+  computeTabDirection,
+  type SlideDirection,
+  TAB_INDICATOR_SPRING,
+} from '@/lib/tabMotion';
+import AnimatedTabPanel from './AnimatedTabPanel';
 
 interface OpenWeightHubModalProps {
   isOpen: boolean;
@@ -42,6 +49,7 @@ interface OpenWeightHubModalProps {
 }
 
 export type HubSection = 'models' | 'jwt' | 'mcp' | 'backends' | 'hosting';
+const HUB_SECTIONS: readonly HubSection[] = ['models', 'jwt', 'mcp', 'backends', 'hosting'];
 
 const CATEGORIES: Array<{
   id: OpenWeightCategory;
@@ -63,6 +71,7 @@ export default function OpenWeightHubModal({
   const t = useTranslations();
   const { prefs, updatePrefs } = useOpenWeightPreferences();
   const [activeSection, setActiveSection] = useState<HubSection>(initialSection);
+  const [sectionDirection, setSectionDirection] = useState<SlideDirection>(1);
 
   const SECTIONS: Array<{ id: HubSection; label: string; icon: typeof Cpu }> = [
     { id: 'models', label: t.hub.tabModels, icon: Cpu },
@@ -208,20 +217,31 @@ export default function OpenWeightHubModal({
               <button
                 key={sec.id}
                 type="button"
-                onClick={() => setActiveSection(sec.id)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                onClick={() => {
+                  setSectionDirection(computeTabDirection(HUB_SECTIONS, activeSection, sec.id));
+                  setActiveSection(sec.id);
+                }}
+                className={`relative flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'text-white border-[#7b5cff] bg-[#161624]/60 rounded-t-lg'
-                    : 'text-[#9494a8] border-transparent hover:text-white'
+                    ? 'text-white bg-[#161624]/60 rounded-t-lg'
+                    : 'text-[#9494a8] hover:text-white'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{sec.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="hubModalActiveSection"
+                    transition={TAB_INDICATOR_SPRING}
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-[#7b5cff]"
+                  />
+                )}
               </button>
             );
           })}
         </div>
 
+        <AnimatedTabPanel tabKey={activeSection} direction={sectionDirection} distancePx={18} className="flex-1 min-h-0 flex flex-col">
         {activeSection === 'models' ? (
           <>
         {/* Full-Duplex SSE + HF.co Control Bar */}
@@ -499,6 +519,7 @@ export default function OpenWeightHubModal({
             {activeSection === 'hosting' && <FreeHostingGuidePanel />}
           </div>
         )}
+        </AnimatedTabPanel>
       </div>
     </div>
   );

@@ -29,8 +29,16 @@ import {
   DirectorVideoModelId,
 } from '@/lib/directorTypes';
 import { MediaType } from '@/lib/types';
+import { motion } from 'motion/react';
+import {
+  computeTabDirection,
+  type SlideDirection,
+  TAB_INDICATOR_SPRING,
+} from '@/lib/tabMotion';
+import AnimatedTabPanel from './AnimatedTabPanel';
 
 export type SuperpowerTab = 'vision' | 'dna' | 'voice' | 'optimizer' | 'osint';
+const SUPERPOWER_TABS: readonly SuperpowerTab[] = ['vision', 'dna', 'voice', 'optimizer', 'osint'];
 
 export interface StudioInjectionPayload {
   prompt: string;
@@ -100,6 +108,7 @@ export default function AISuperpowersModal({
   onSendToStudio,
 }: AISuperpowersModalProps) {
   const [activeTab, setActiveTab] = useState<SuperpowerTab>(initialTab);
+  const [tabDirection, setTabDirection] = useState<SlideDirection>(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -640,6 +649,7 @@ export default function AISuperpowersModal({
                 key={tab.id}
                 type="button"
                 onClick={() => {
+                  setTabDirection(computeTabDirection(SUPERPOWER_TABS, activeTab, tab.id));
                   setActiveTab(tab.id);
                   setErrorMsg(null);
                   setStatusMessage(null);
@@ -647,21 +657,28 @@ export default function AISuperpowersModal({
                     loadOsintModels();
                   }
                 }}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
-                    ? 'bg-[#1f1f2f] text-white border border-[#e23be2]/50'
-                    : 'text-[#9494a8] hover:text-white hover:bg-[#171724] border border-transparent'
+                    ? 'text-white'
+                    : 'text-[#9494a8] hover:text-white hover:bg-[#171724]'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#e23be2]' : ''}`} />
-                <span>{tab.label}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="superpowersActiveTab"
+                    transition={TAB_INDICATOR_SPRING}
+                    className="absolute inset-0 rounded-lg bg-[#1f1f2f] border border-[#e23be2]/50"
+                  />
+                )}
+                <Icon className={`relative z-10 w-3.5 h-3.5 ${isActive ? 'text-[#e23be2]' : ''}`} />
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 space-y-5">
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -676,6 +693,7 @@ export default function AISuperpowersModal({
             </div>
           )}
 
+          <AnimatedTabPanel tabKey={activeTab} direction={tabDirection} distancePx={18}>
           {/* TAB 1: Vision Reverse-Prompt */}
           {activeTab === 'vision' && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
@@ -1399,6 +1417,7 @@ export default function AISuperpowersModal({
               </div>
             </div>
           )}
+          </AnimatedTabPanel>
         </div>
       </div>
     </div>

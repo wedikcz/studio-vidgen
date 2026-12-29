@@ -6,7 +6,7 @@ import {
   validatePublicOrConfiguredHttpUrl,
 } from './providerAdapter';
 import { fetchLiveHfHub, pingHfSpace } from './openWeightServer';
-import { OPEN_WEIGHT_MODELS, type OpenWeightCategory } from './openWeightModels';
+import { OPEN_WEIGHT_MODELS, type OpenWeightCategory } from './openWeightCatalog';
 import {
   cleanDiffusionPrompt,
   fetchPollinationsImageWithFallback,

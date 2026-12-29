@@ -1,21 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callHfGradioZeroKey } from '@/lib/openWeightServer';
-import { findOpenWeightModel } from '@/lib/openWeightModels';
+import { findOpenWeightModel } from '@/lib/openWeightCatalog';
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const {
-      text = '',
-      voiceName = 'af_heart',
-      audioModelId = 'kokoro-tts',
-      hfSpacesEnabled = true,
-    } = body as {
-      text?: string;
-      voiceName?: string;
-      audioModelId?: string;
-      hfSpacesEnabled?: boolean;
-    };
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
+    const text = typeof body.text === 'string' ? body.text : '';
+    const voiceName = typeof body.voiceName === 'string' ? body.voiceName : 'af_heart';
+    const audioModelId = typeof body.audioModelId === 'string' ? body.audioModelId : 'kokoro-tts';
+    const hfSpacesEnabled = typeof body.hfSpacesEnabled === 'boolean' ? body.hfSpacesEnabled : true;
 
     const trimmed = text.trim();
     if (!trimmed) {

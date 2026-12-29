@@ -285,9 +285,21 @@ async function fetchWikimediaVisuals(query: string): Promise<OsintVisualReferenc
 }
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const { action = 'models', query = '', targetModel = 'wan-2.2' } = body;
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
+    const action = typeof body.action === 'string' ? body.action : 'models';
+    const query = typeof body.query === 'string' ? body.query : '';
+    const targetModel = typeof body.targetModel === 'string' ? body.targetModel : 'wan-2.2';
 
     if (action === 'models') {
       const result = await fetchLiveHuggingFaceModels();

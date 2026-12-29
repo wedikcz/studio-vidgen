@@ -14,6 +14,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import AnimatedTabPanel from './AnimatedTabPanel';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -190,6 +191,7 @@ export default function AuthModal({ isOpen, onClose, defaultTab = 'login' }: Aut
             </div>
           )}
 
+          <AnimatedTabPanel tabKey={tab} direction={tab === 'login' ? -1 : 1} distancePx={14}>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {tab === 'signup' && (
               <div className="flex flex-col gap-1.5">
@@ -326,6 +328,7 @@ export default function AuthModal({ isOpen, onClose, defaultTab = 'login' }: Aut
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          </AnimatedTabPanel>
 
           {/* Switch back from forgot */}
           {tab === 'forgot' && (

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAuthRequest } from '@/lib/jwtAuthServer';
 import { MCP_TOOLS } from '@/lib/mcpGatewayServer';
-import { OPEN_WEIGHT_MODELS } from '@/lib/openWeightModels';
+import { OPEN_WEIGHT_MODELS } from '@/lib/openWeightCatalog';
 import { FREE_HOSTING_GUIDE } from '@/lib/hostingGuide';
 import { getBiFrostSnapshot } from '@/lib/providerAdapter';
 import {

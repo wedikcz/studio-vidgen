@@ -73,14 +73,24 @@ function extractSafeVideoUrl(payload: unknown): string | null {
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
+  let rawBody: unknown;
   try {
-    const body = (await req.json()) as { modelId?: string; prompt?: string };
-    const prompt = String(body.prompt || '').trim().slice(0, 420);
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ ok: false, error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as { modelId?: unknown; prompt?: unknown };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 420) : '';
     if (!prompt) {
       return NextResponse.json({ ok: false, error: 'Prompt is required.' }, { status: 400 });
     }
 
-    const modelId = String(body.modelId || 'ltx-2.5');
+    const modelId = typeof body.modelId === 'string' ? body.modelId : 'ltx-2.5';
     const spec = ALLOWED_VIDEO_SPACES[modelId] || ALLOWED_VIDEO_SPACES['ltx-2.5'];
 
     const health = await pingHfSpace(spec.spaceId);

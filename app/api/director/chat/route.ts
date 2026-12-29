@@ -124,11 +124,32 @@ function sanitizeStoryboardPayload(
 }
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const messages: IncomingMessage[] = Array.isArray(body.messages) ? body.messages : [];
-    const currentProject: DirectorScriptProject | undefined = body.currentProject;
-    const textModelId: string | undefined = body.textModelId;
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages: IncomingMessage[] = rawMessages
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && !Array.isArray(m)))
+      .map((m) => ({
+        role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+        content: typeof m.content === 'string' ? m.content.trim() : '',
+      }))
+      .filter((m) => m.content.length > 0);
+
+    const currentProject =
+      body.currentProject && typeof body.currentProject === 'object' && !Array.isArray(body.currentProject)
+        ? (body.currentProject as DirectorScriptProject)
+        : undefined;
+    const textModelId = typeof body.textModelId === 'string' ? body.textModelId : undefined;
 
     if (messages.length === 0) {
       return NextResponse.json(
@@ -137,8 +158,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const safeScenes = Array.isArray(currentProject?.scenes) ? currentProject.scenes : [];
     const contextSummary = currentProject
-      ? `Current Workspace Project:\nTitle: ${currentProject.title}\nModel: ${currentProject.selectedModelId}\nAspect: ${currentProject.aspectRatio}\nScenes: ${currentProject.scenes
+      ? `Current Workspace Project:\nTitle: ${currentProject.title}\nModel: ${currentProject.selectedModelId}\nAspect: ${currentProject.aspectRatio}\nScenes: ${safeScenes
           .map((s) => `[#${s.sceneNumber} ${s.title} (${s.durationSec}s, ${s.modelId}): ${s.visualPrompt}]`)
           .join(' | ')}`
       : 'No active project yet.';
@@ -148,12 +170,70 @@ export async function POST(req: NextRequest) {
       .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
       .join('\n');
 
-    const { data: rawPayload, provider } = await callOpenWeightJson<
-      Partial<DirectorApiResponsePayload>
-    >(DIRECTOR_SYSTEM_PROMPT, `${contextSummary}\n\nConversation:\n${conversationTranscript}`, {
-      preferredModelId: textModelId,
-      timeoutMs: 16000,
-    });
+    let rawPayload: Partial<DirectorApiResponsePayload>;
+    let provider = 'Local Zero-Key Storyboard Engine (Fallback)';
+
+    try {
+      const res = await callOpenWeightJson<Partial<DirectorApiResponsePayload>>(
+        DIRECTOR_SYSTEM_PROMPT,
+        `${contextSummary}\n\nConversation:\n${conversationTranscript}`,
+        { preferredModelId: textModelId, timeoutMs: 16000 }
+      );
+      rawPayload = res.data;
+      provider = res.provider;
+    } catch {
+      const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content || 'Cinematic reel';
+      const title = lastUser.slice(0, 46).trim() || 'Director Cut';
+      const preferredModel: DirectorVideoModelId = VALID_MODELS.includes(
+        currentProject?.selectedModelId as DirectorVideoModelId
+      )
+        ? (currentProject!.selectedModelId as DirectorVideoModelId)
+        : 'wan-2.2';
+      rawPayload = {
+        reply: `Prepared a 3-scene storyboard using zero-key local planning for "${title}".`,
+        projectTitle: title,
+        logline: lastUser.slice(0, 120),
+        visualStyle: '35mm Anamorphic Cinema, atmospheric rim lighting',
+        soundtrackMood: 'Ambient electronic pulse',
+        recommendedModel: preferredModel,
+        aspectRatio: currentProject?.aspectRatio === '9:16' ? '9:16' : '16:9',
+        scenes: [
+          {
+            sceneNumber: 1,
+            title: 'Establishing Frame',
+            visualPrompt: `${lastUser.slice(0, 90)}, wide establishing shot, 24mm anamorphic lens, volumetric haze`,
+            cameraMotion: 'Smooth Cinematic Pan',
+            lighting: 'Volumetric Rim Backlight',
+            audioCue: 'Rising ambient synth pad',
+            durationSec: 5,
+            modelId: preferredModel,
+            transition: 'Cross Dissolve',
+          },
+          {
+            sceneNumber: 2,
+            title: 'Hero Motion Beat',
+            visualPrompt: `${lastUser.slice(0, 90)}, medium close-up, 50mm f/1.4 shallow depth of field`,
+            cameraMotion: 'Dynamic Push-In',
+            lighting: 'Soft Key & Rim Separation',
+            audioCue: 'Rhythmic sub-bass pulse',
+            durationSec: 6,
+            modelId: preferredModel,
+            transition: 'Whip Pan',
+          },
+          {
+            sceneNumber: 3,
+            title: 'Closing Resolve',
+            visualPrompt: `${lastUser.slice(0, 90)}, poetic closing shot, slow drift back, golden specular rim`,
+            cameraMotion: 'Orbit 360 Rotation',
+            lighting: 'Warm Golden Hour Rim',
+            audioCue: 'Reverb tail decay',
+            durationSec: 5,
+            modelId: preferredModel,
+            transition: 'Match Cut',
+          },
+        ],
+      };
+    }
 
     const { reply, project } = sanitizeStoryboardPayload(rawPayload, currentProject);
 
@@ -170,9 +250,9 @@ export async function POST(req: NextRequest) {
         error:
           error instanceof Error
             ? error.message
-            : 'Unable to reach zero-key open-weight AI Director endpoint.',
+            : 'Unable to process AI Director request.',
       },
-      { status: 502 }
+      { status: 400 }
     );
   }
 }

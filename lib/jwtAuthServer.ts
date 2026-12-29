@@ -70,18 +70,19 @@ export const REFRESH_COOKIE_NAME = 'pw_v10_refresh';
 const ACCESS_TTL_SEC = 15 * 60; // 15 minutes
 const REFRESH_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 
-// In-memory signing secret fallback (never hardcoded; set JWT_SECRET in production)
-const RUNTIME_SIGNING_SECRET =
-  process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16
-    ? process.env.JWT_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
-
 const globalForAuth = globalThis as unknown as {
   __v10Users?: Map<string, V10User>;
   __v10RevokedJtis?: Set<string>;
   __v10ActiveRefreshJtis?: Map<string, string>; // jti -> userId
   __v10ScopedTokens?: Map<string, ScopedApiTokenRecord>;
+  __v10SigningSecret?: string;
 };
+
+// In-memory signing secret fallback shared across route bundles (never hardcoded; set JWT_SECRET in production)
+const RUNTIME_SIGNING_SECRET =
+  process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16
+    ? process.env.JWT_SECRET.trim()
+    : (globalForAuth.__v10SigningSecret ??= crypto.randomBytes(32).toString('hex'));
 
 const usersByEmail = (globalForAuth.__v10Users ??= new Map<string, V10User>());
 const revokedJtis = (globalForAuth.__v10RevokedJtis ??= new Set<string>());

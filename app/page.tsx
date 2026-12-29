@@ -21,6 +21,8 @@ import AISuperpowersModal, {
 } from '@/components/AISuperpowersModal';
 import McpRegistryDashboard from '@/components/McpRegistryDashboard';
 import OpenWeightHubModal, { type HubSection } from '@/components/OpenWeightHubModal';
+import VidGenStudio from '@/components/VidGenStudio';
+import StudioErrorBoundary from '@/components/StudioErrorBoundary';
 import { MediaItem, MediaType, SortOption } from '@/lib/types';
 import { INITIAL_GALLERY_DATA } from '@/lib/data';
 import { useUserLikes } from '@/lib/storageHooks';
@@ -36,8 +38,14 @@ import { useGenerationHistory, GenerationHistoryEntry } from '@/lib/history';
 import { useDirectorProjectStorage } from '@/lib/directorStorage';
 import { loadPersistedGalleryItems, persistGalleryItem } from '@/lib/galleryStorage';
 import { createSyntheticImageDataUrl } from '@/lib/imageSynth';
+import AnimatedTabPanel from '@/components/AnimatedTabPanel';
+import { computeTabDirection, type SlideDirection } from '@/lib/tabMotion';
+
+const LEGACY_TAB_ORDER: readonly AppNavTab[] = ['director', 'image', 'video', 'flick', 'gallery', 'mcp'];
+const MY_CREATIONS_TABS = ['creations', 'history'] as const;
 
 export default function HomePage() {
+  const [showLegacyWorkspace, setShowLegacyWorkspace] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<AppNavTab>('director');
   const [activeMode, setActiveMode] = useState<MediaType>('image');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -90,6 +98,8 @@ export default function HomePage() {
     removeEntry: removeHistoryEntry,
     clearHistory: clearUserHistory,
   } = useGenerationHistory(currentUser?.id);
+  const [navDirection, setNavDirection] = useState<SlideDirection>(1);
+  const [myCreationsDirection, setMyCreationsDirection] = useState<SlideDirection>(1);
   const [, startTransition] = useTransition();
 
   useEffect(() => {
@@ -112,10 +122,15 @@ export default function HomePage() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash;
-      if (hash === '#director' || !hash) {
+      if (hash === '#studio' || hash === '#pro' || !hash) {
+        setShowLegacyWorkspace(false);
+        setIsMyCreationsActive(false);
+      } else if (hash === '#director') {
+        setShowLegacyWorkspace(true);
         setActiveTab('director');
         setIsMyCreationsActive(false);
       } else if (hash.startsWith('#gallery')) {
+        setShowLegacyWorkspace(true);
         setActiveTab('gallery');
         setIsMyCreationsActive(false);
         const urlParams = new URLSearchParams(hash.split('?')[1] || '');
@@ -127,23 +142,28 @@ export default function HomePage() {
         if (tag !== null) setActiveTag(tag);
         if (order) setSortBy(order);
       } else if (hash.startsWith('#my-creations')) {
+        setShowLegacyWorkspace(true);
         setActiveTab('gallery');
         setIsMyCreationsActive(true);
         const urlParams = new URLSearchParams(hash.split('?')[1] || '');
         setMyCreationsTab(urlParams.get('tab') === 'history' ? 'history' : 'creations');
       } else if (hash === '#generate') {
+        setShowLegacyWorkspace(true);
         setActiveTab('image');
         setActiveMode('image');
         setIsMyCreationsActive(false);
       } else if (hash === '#video') {
+        setShowLegacyWorkspace(true);
         setActiveTab('video');
         setActiveMode('video');
         setIsMyCreationsActive(false);
       } else if (hash === '#flick') {
+        setShowLegacyWorkspace(true);
         setActiveTab('flick');
         setActiveMode('flick');
         setIsMyCreationsActive(false);
       } else if (hash === '#mcp' || hash === '#registry') {
+        setShowLegacyWorkspace(true);
         setActiveTab('mcp');
         setIsMyCreationsActive(false);
       }
@@ -432,6 +452,7 @@ export default function HomePage() {
   };
 
   const switchMyCreationsTab = (subTab: 'creations' | 'history') => {
+    setMyCreationsDirection(computeTabDirection(MY_CREATIONS_TABS, myCreationsTab, subTab));
     setIsMyCreationsActive(true);
     setMyCreationsTab(subTab);
     setActiveTab('gallery');
@@ -443,6 +464,7 @@ export default function HomePage() {
   };
 
   const handleNavSelect = (tab: AppNavTab) => {
+    setNavDirection(computeTabDirection(LEGACY_TAB_ORDER, activeTab, tab));
     setActiveTab(tab);
     setIsMyCreationsActive(false);
     if (tab === 'director') {
@@ -460,9 +482,41 @@ export default function HomePage() {
     }
   };
 
+  if (!showLegacyWorkspace) {
+    return (
+      <AnimatedTabPanel tabKey="studio-pro-root" direction={-1} distancePx={16}>
+        <StudioErrorBoundary>
+          <VidGenStudio
+            onOpenLegacyView={(view) => {
+              setNavDirection(1);
+              setShowLegacyWorkspace(true);
+              setActiveTab(view);
+              setIsMyCreationsActive(false);
+              history.replaceState(null, '', `#${view === 'image' ? 'generate' : view}`);
+            }}
+          />
+        </StudioErrorBoundary>
+      </AnimatedTabPanel>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0a0a0f] text-[#f2f2f7] flex flex-col selection:bg-[#e23be2] selection:text-white">
-      {/* 18+ Age Gate Modal (blocks initial page load until confirmed in localStorage) */}
+      <div className="w-full bg-[#11111b] border-b border-[#242438] px-4 py-1.5 flex items-center justify-between text-xs">
+        <span className="text-[#9a9ab0]">Legacy Workspace View</span>
+        <button
+          type="button"
+          onClick={() => {
+            setShowLegacyWorkspace(false);
+            history.replaceState(null, '', '#studio');
+          }}
+          className="font-semibold text-[#e23be2] hover:text-white transition-colors cursor-pointer"
+        >
+          ← Back to Studio VidGen PRO
+        </button>
+      </div>
+
+      {/* 18+ Age Gate Modal (legacy Gallery/Generator view) */}
       <AgeGateModal />
 
       {/* Auth Modal (remounted cleanly on open so defaultTab always takes effect) */}
@@ -536,6 +590,20 @@ export default function HomePage() {
       />
 
       {/* Primary View: Split-Screen Manus-Style AI Director, MCP Registry, OR Studio/Gallery */}
+      <AnimatedTabPanel
+        tabKey={
+          isMyCreationsActive
+            ? 'legacy-my-creations'
+            : activeTab === 'mcp'
+              ? 'legacy-mcp'
+              : activeTab === 'director'
+                ? 'legacy-director'
+                : `legacy-${activeTab}`
+        }
+        direction={navDirection}
+        distancePx={20}
+        className="flex-1 flex flex-col"
+      >
       {activeTab === 'mcp' && !isMyCreationsActive ? (
         <>
           <main className="flex-1 w-full">
@@ -679,6 +747,11 @@ export default function HomePage() {
                 )}
               </div>
 
+              <AnimatedTabPanel
+                tabKey={isMyCreationsActive ? `subtab-${myCreationsTab}` : 'subtab-community'}
+                direction={myCreationsDirection}
+                distancePx={16}
+              >
               {isMyCreationsActive && myCreationsTab === 'history' ? (
                 <GenerationHistoryTab
                   history={userHistory}
@@ -713,12 +786,14 @@ export default function HomePage() {
                   />
                 </>
               )}
+              </AnimatedTabPanel>
             </section>
           </main>
 
           <Footer />
         </>
       )}
+      </AnimatedTabPanel>
 
       {/* Lightbox / Details Modal */}
       <LightboxModal

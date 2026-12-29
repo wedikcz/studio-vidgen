@@ -1,4 +1,4 @@
-import { OPEN_WEIGHT_MODELS, type OpenWeightCategory } from './openWeightModels';
+import { OPEN_WEIGHT_MODELS, type OpenWeightCategory } from './openWeightCatalog';
 
 export function parseJsonObject<T>(rawText: string): T {
   const trimmed = rawText.trim();

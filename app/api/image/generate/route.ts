@@ -25,25 +25,25 @@ function getDimensionsForAspect(aspectRatio: string): { width: number; height: n
 }
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const body = await req.json();
-    const {
-      prompt = '',
-      negativePrompt = '',
-      aspectRatio = '3:4',
-      seed = 48291042,
-      checkpoint = 'SDXL Ultra Photoreal v3.2',
-      mode = 'image',
-      modelId,
-    } = body as {
-      prompt?: string;
-      negativePrompt?: string;
-      aspectRatio?: string;
-      seed?: number;
-      checkpoint?: string;
-      mode?: string;
-      modelId?: string;
-    };
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+  }
+
+  try {
+    const body = rawBody as Record<string, unknown>;
+    const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const negativePrompt = typeof body.negativePrompt === 'string' ? body.negativePrompt : '';
+    const aspectRatio = typeof body.aspectRatio === 'string' ? body.aspectRatio : '3:4';
+    const seed = typeof body.seed === 'number' && Number.isFinite(body.seed) ? body.seed : 48291042;
+    const checkpoint = typeof body.checkpoint === 'string' ? body.checkpoint : 'SDXL Ultra Photoreal v3.2';
+    const mode = typeof body.mode === 'string' ? body.mode : 'image';
+    const modelId = typeof body.modelId === 'string' ? body.modelId : undefined;
 
     if (!prompt.trim()) {
       return NextResponse.json(
